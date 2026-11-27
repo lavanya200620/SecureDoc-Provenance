@@ -1,0 +1,8 @@
+{
+  "appId": "com.maritime.provenanceguard",
+  "appName": "Maritime ProvenanceGuard",
+  "webDir": "../frontend/dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
