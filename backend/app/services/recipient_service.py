@@ -320,11 +320,13 @@ def get_recipient_profile(db: Session, *, recipient: User) -> RecipientProfileOu
     return RecipientProfileOut(
         id=recipient.id,
         recipient_code=recipient.recipient_code or "",
+        username=recipient.username,
         full_name=recipient.full_name,
         email=recipient.email,
         vessel_or_unit=recipient.vessel_or_unit,
         status=recipient.status,
         last_login_at=recipient.last_login_at,
+        created_at=recipient.created_at,
         public_keys=[PublicKeyOut.model_validate(k) for k in keys],
         devices=[DeviceOut.model_validate(d) for d in devices],
     )

@@ -82,13 +82,35 @@ export interface RecipientDetail {
 export interface RecipientProfile {
   id: string;
   recipient_code: string;
+  username: string;
   full_name: string;
   email: string | null;
   vessel_or_unit: string | null;
   status: AccountStatus;
   last_login_at: string | null;
+  created_at: string;
   public_keys: PublicKeyInfo[];
   devices: DeviceInfo[];
+}
+
+export interface RecipientDecryptionHistoryItem {
+  id: string;
+  event_id: string;
+  document_id: string;
+  document_code: string;
+  document_title: string;
+  device_name: string;
+  device_sequence_no: number;
+  decryption_result: string;
+  signature_verified: boolean;
+  verification_status: string;
+  event_timestamp: string;
+  received_at: string;
+}
+
+export interface RecipientActivityResponse {
+  decryption_history: RecipientDecryptionHistoryItem[];
+  account_activity: ActivityLogEntry[];
 }
 
 export type VerificationStatus = "UNVERIFIED" | "VERIFIED" | "TAMPERED" | "MISSING";
@@ -399,6 +421,10 @@ export interface RecipientDocumentSummary {
   is_encrypted: boolean;
   encryption_algorithm: string | null;
   encrypted_at: string | null;
+  watermark_status?: string;
+  watermark_algorithm?: string | null;
+  watermark_id?: string | null;
+  derivative_sha256?: string | null;
 }
 
 export interface RecipientKeyEnvelope {

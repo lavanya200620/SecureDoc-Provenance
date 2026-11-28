@@ -100,6 +100,10 @@ class RecipientDocumentSummaryOut(BaseModel):
     is_encrypted: bool
     encryption_algorithm: str | None
     encrypted_at: datetime | None
+    watermark_status: str = "UNAVAILABLE"
+    watermark_algorithm: str | None = None
+    watermark_id: str | None = None
+    derivative_sha256: str | None = None
 
 
 class RecipientKeyEnvelopeOut(BaseModel):

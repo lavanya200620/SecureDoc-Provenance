@@ -97,10 +97,17 @@ class RecipientDetailOut(BaseModel):
 class RecipientProfileOut(BaseModel):
     id: str
     recipient_code: str
+    username: str
     full_name: str
     email: str | None
     vessel_or_unit: str | None
     status: str
     last_login_at: datetime | None
+    created_at: datetime
     public_keys: list[PublicKeyOut]
     devices: list[DeviceOut]
+
+
+class RecipientActivityResponse(BaseModel):
+    decryption_history: list[dict[str, Any]]
+    account_activity: list[ActivityLogOut]

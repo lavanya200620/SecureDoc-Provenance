@@ -17,6 +17,7 @@ import type {
   ProvenanceReport,
   PublicKeyInfo,
   ReceiptSyncBatchResponse,
+  RecipientActivityResponse,
   RecipientCreateResponse,
   RecipientDetail,
   RecipientDocumentSummary,
@@ -279,5 +280,8 @@ export const recipientApi = {
       method: "POST",
       body: JSON.stringify({ receipts }),
     });
+  },
+  getActivity(): Promise<RecipientActivityResponse> {
+    return request<RecipientActivityResponse>("/recipient/activity");
   },
 };

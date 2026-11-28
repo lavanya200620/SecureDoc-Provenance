@@ -856,25 +856,37 @@ def list_recipient_documents(db: Session, *, recipient: User) -> list[RecipientD
         .order_by(Document.created_at.desc())
     ).all()
 
-    return [
-        RecipientDocumentSummaryOut(
-            id=d.id,
-            document_code=d.document_code,
-            title=d.title,
-            document_type=d.document_type,
-            vessel_imo=d.vessel_imo,
-            voyage_ref=d.voyage_ref,
-            original_filename=d.original_filename,
-            file_extension=d.file_extension,
-            mime_type=d.mime_type,
-            file_size_bytes=d.file_size_bytes,
-            sha256_hash=d.sha256_hash,
-            is_encrypted=d.is_encrypted,
-            encryption_algorithm=d.encryption_algorithm,
-            encrypted_at=d.encrypted_at,
+    results: list[RecipientDocumentSummaryOut] = []
+    for d in docs:
+        wm = db.scalar(
+            select(DocumentWatermark).where(
+                DocumentWatermark.document_id == d.id,
+                DocumentWatermark.recipient_id == recipient.id,
+            )
         )
-        for d in docs
-    ]
+        results.append(
+            RecipientDocumentSummaryOut(
+                id=d.id,
+                document_code=d.document_code,
+                title=d.title,
+                document_type=d.document_type,
+                vessel_imo=d.vessel_imo,
+                voyage_ref=d.voyage_ref,
+                original_filename=d.original_filename,
+                file_extension=d.file_extension,
+                mime_type=d.mime_type,
+                file_size_bytes=d.file_size_bytes,
+                sha256_hash=d.sha256_hash,
+                is_encrypted=d.is_encrypted,
+                encryption_algorithm=d.encryption_algorithm,
+                encrypted_at=d.encrypted_at,
+                watermark_status=wm.watermark_status if wm else "UNAVAILABLE",
+                watermark_algorithm=wm.algorithm if wm else None,
+                watermark_id=wm.watermark_id if wm else None,
+                derivative_sha256=wm.derivative_sha256 if wm else None,
+            )
+        )
+    return results
 
 
 def get_recipient_document_package(

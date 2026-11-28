@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_recipient
 from app.db.session import get_db
+from app.models.audit import ActivityLog
+from app.models.provenance import DecryptionReceipt
 from app.models.user import RecipientDevice, User, UserKey
 from app.schemas.document import EncryptedDocumentPackageOut, RecipientDocumentSummaryOut
 from app.schemas.provenance import (
@@ -17,10 +19,12 @@ from app.schemas.provenance import (
     RecipientSyncStatusOut,
 )
 from app.schemas.recipient import (
+    ActivityLogOut,
     DeviceOut,
     DeviceRegisterRequest,
     PublicKeyOut,
     PublicKeyRegisterRequest,
+    RecipientActivityResponse,
     RecipientProfileOut,
 )
 from app.services.audit_service import record_activity
@@ -200,4 +204,50 @@ def recipient_sync_receipts_batch(
     """Idempotently synchronize a batch of offline-signed decryption receipts."""
     return sync_decryption_receipts_batch(
         db, recipient=recipient, receipts=payload.receipts
+    )
+
+
+@router.get("/activity", response_model=RecipientActivityResponse)
+def recipient_get_own_activity(
+    recipient: User = Depends(require_recipient),
+    db: Session = Depends(get_db),
+) -> RecipientActivityResponse:
+    """Return only the authenticated recipient's own decryption history and account activity."""
+    receipts = db.scalars(
+        select(DecryptionReceipt)
+        .where(DecryptionReceipt.recipient_id == recipient.id)
+        .order_by(DecryptionReceipt.received_at.desc())
+        .limit(50)
+    ).all()
+    logs = db.scalars(
+        select(ActivityLog)
+        .where(
+            (ActivityLog.actor_id == recipient.id)
+            | (ActivityLog.target_user_id == recipient.id)
+        )
+        .order_by(ActivityLog.created_at.desc())
+        .limit(50)
+    ).all()
+
+    decryption_history = [
+        {
+            "id": r.id,
+            "event_id": r.event_id,
+            "document_id": r.document_id,
+            "document_code": r.document.document_code if r.document else "",
+            "document_title": r.document.title if r.document else "",
+            "device_name": r.device.device_name if r.device else "",
+            "device_sequence_no": r.device_sequence_no,
+            "decryption_result": r.decryption_result,
+            "signature_verified": r.signature_verified,
+            "verification_status": r.verification_status,
+            "event_timestamp": r.event_timestamp.isoformat(),
+            "received_at": r.received_at.isoformat(),
+        }
+        for r in receipts
+    ]
+
+    return RecipientActivityResponse(
+        decryption_history=decryption_history,
+        account_activity=[ActivityLogOut.model_validate(a) for a in logs],
     )

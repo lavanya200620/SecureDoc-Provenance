@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AdminDashboardPage } from "./features/admin/AdminDashboardPage";
 import { DocumentDetailPage } from "./features/admin/DocumentDetailPage";
+import { LoginPortalPage } from "./features/auth/LoginPortalPage";
 import { OfficerLoginPage } from "./features/auth/OfficerLoginPage";
 import { RecipientEnrollPage } from "./features/auth/RecipientEnrollPage";
 import { RecipientLoginPage } from "./features/auth/RecipientLoginPage";
@@ -159,13 +160,34 @@ export function App() {
       );
     }
 
+    if (path === "/login/officer") {
+      return (
+        <LoginPortalPage
+          activeRoleTab="officer"
+          onSelectTab={navigate}
+          onSuccess={handleAuthSuccess}
+        />
+      );
+    }
     if (path === "/login/recipient") {
-      return <RecipientLoginPage onSuccess={handleAuthSuccess} onNavigate={navigate} />;
+      return (
+        <LoginPortalPage
+          activeRoleTab="recipient"
+          onSelectTab={navigate}
+          onSuccess={handleAuthSuccess}
+        />
+      );
     }
     if (path === "/enroll") {
       return <RecipientEnrollPage onSuccess={handleAuthSuccess} onNavigate={navigate} />;
     }
-    return <OfficerLoginPage onSuccess={handleAuthSuccess} onNavigate={navigate} />;
+    return (
+      <LoginPortalPage
+        activeRoleTab="select"
+        onSelectTab={navigate}
+        onSuccess={handleAuthSuccess}
+      />
+    );
   }
 
   return (
@@ -179,6 +201,11 @@ export function App() {
           <span className={`status-pill ${isOnline ? "online" : "offline"}`}>
             {isOnline ? "Online" : "Offline Mode"}
           </span>
+          {user && (
+            <span className="role-pill">
+              {user.role === "ADMIN" ? "Main Officer" : "Authorized Recipient"}
+            </span>
+          )}
           {user && (
             <button type="button" className="btn secondary" onClick={() => void handleLogout()}>
               Sign Out
