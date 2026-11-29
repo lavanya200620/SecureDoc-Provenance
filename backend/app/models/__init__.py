@@ -1,5 +1,6 @@
 from app.models.audit import ActivityLog
-from app.models.document import Document, DocumentKeyEnvelope
+from app.models.document import Document, DocumentDistribution, DocumentKeyEnvelope
+from app.models.organization import OrganizationSetting
 from app.models.provenance import (
     DecryptionReceipt,
     DocumentDistributionManifest,
@@ -8,16 +9,27 @@ from app.models.provenance import (
     ProvenanceLedgerBlock,
     VerificationReport,
 )
-from app.models.user import RecipientDevice, User, UserKey, UserSession
+from app.models.user import (
+    AdminLoginHistory,
+    KeySecurityIncident,
+    RecipientDevice,
+    User,
+    UserKey,
+    UserSession,
+)
 
 __all__ = [
     "ActivityLog",
+    "AdminLoginHistory",
     "DecryptionReceipt",
     "Document",
+    "DocumentDistribution",
     "DocumentDistributionManifest",
     "DocumentKeyEnvelope",
     "DocumentWatermark",
+    "KeySecurityIncident",
     "LeakInvestigation",
+    "OrganizationSetting",
     "ProvenanceLedgerBlock",
     "RecipientDevice",
     "User",

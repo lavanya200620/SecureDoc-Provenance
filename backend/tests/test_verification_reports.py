@@ -65,18 +65,24 @@ def test_comprehensive_verification_reports_exports_and_tamper_detection(
         enc_priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     ).decode("ascii")
     pop_msg = f"KEY_REGISTER:{rec_id}:android-rep-01:{sig_pub}:{enc_pub}"
+    reg_key = client.post(
+        "/api/v1/recipient/keys/register",
+        headers=rec_headers,
+        json={
+            "signing_public_key": sig_pub,
+            "encryption_public_key": enc_pub,
+            "device_identifier": "android-rep-01",
+            "pop_signature": _sign_b64(sig_priv, pop_msg),
+        },
+    )
+    assert reg_key.status_code == 201
     assert (
         client.post(
-            "/api/v1/recipient/keys/register",
-            headers=rec_headers,
-            json={
-                "signing_public_key": sig_pub,
-                "encryption_public_key": enc_pub,
-                "device_identifier": "android-rep-01",
-                "pop_signature": _sign_b64(sig_priv, pop_msg),
-            },
+            f"/api/v1/admin/keys/{reg_key.json()['id']}/verify",
+            headers=admin_headers,
+            json={"decision": "VERIFIED"},
         ).status_code
-        == 201
+        == 200
     )
 
     # 1. Undistributed document -> NOT_AVAILABLE checks

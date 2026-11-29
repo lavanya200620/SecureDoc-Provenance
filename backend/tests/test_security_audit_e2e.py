@@ -113,18 +113,24 @@ def test_full_end_to_end_lifecycle_officer_recipient_investigation_reporting(
         )
     ).decode("ascii")
     pop_msg = f"KEY_REGISTER:{rec_id}:android-e2e-01:{sig_pub}:{enc_pub}"
+    reg_key = client.post(
+        "/api/v1/recipient/keys/register",
+        headers=rec_headers,
+        json={
+            "signing_public_key": sig_pub,
+            "encryption_public_key": enc_pub,
+            "device_identifier": "android-e2e-01",
+            "pop_signature": _sign_b64(sig_priv, pop_msg),
+        },
+    )
+    assert reg_key.status_code == 201
     assert (
         client.post(
-            "/api/v1/recipient/keys/register",
-            headers=rec_headers,
-            json={
-                "signing_public_key": sig_pub,
-                "encryption_public_key": enc_pub,
-                "device_identifier": "android-e2e-01",
-                "pop_signature": _sign_b64(sig_priv, pop_msg),
-            },
+            f"/api/v1/admin/keys/{reg_key.json()['id']}/verify",
+            headers=admin_headers,
+            json={"decision": "VERIFIED"},
         ).status_code
-        == 201
+        == 200
     )
 
     # 4. Officer uploads PDF, verifies original hash, encrypts & distributes (watermark + manifest)

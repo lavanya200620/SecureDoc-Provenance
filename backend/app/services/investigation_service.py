@@ -181,6 +181,7 @@ async def run_leak_investigation(
         id=inv_id,
         investigation_code=inv_code,
         investigator_id=admin_user.id,
+        organization_id=admin_user.organization_id,
         suspected_filename=original_filename,
         file_extension=ext,
         file_size_bytes=len(raw_bytes),
@@ -223,21 +224,29 @@ async def run_leak_investigation(
     return _to_investigation_out(inv)
 
 
-def list_investigations(db: Session, *, limit: int = 50) -> list[LeakInvestigationOut]:
-    rows = db.scalars(
-        select(LeakInvestigation).order_by(LeakInvestigation.created_at.desc()).limit(limit)
-    ).all()
+def list_investigations(
+    db: Session, *, limit: int = 50, organization_id: str | None = None
+) -> list[LeakInvestigationOut]:
+    stmt = select(LeakInvestigation).order_by(LeakInvestigation.created_at.desc()).limit(limit)
+    if organization_id is not None:
+        stmt = stmt.where(LeakInvestigation.organization_id == organization_id)
+    rows = db.scalars(stmt).all()
     return [_to_investigation_out(r) for r in rows]
 
 
 def export_investigation_report(
-    db: Session, *, investigation_id: str
+    db: Session, *, investigation_id: str, organization_id: str | None = None
 ) -> InvestigationReportOut:
     inv = db.scalar(select(LeakInvestigation).where(LeakInvestigation.id == investigation_id))
     if inv is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Investigation record not found.",
+        )
+    if organization_id is not None and inv.organization_id != organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Investigation belongs to another organization.",
         )
     return InvestigationReportOut(
         generated_at=_utc_now().isoformat().replace("+00:00", "Z"),

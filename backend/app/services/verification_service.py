@@ -77,6 +77,11 @@ def generate_verification_report(
     doc = db.scalar(select(Document).where(Document.id == document_id))
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    if admin_user.organization_id is not None and doc.organization_id != admin_user.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Document belongs to another organization.",
+        )
 
     checks: list[VerificationCheckOut] = []
 
@@ -653,9 +658,16 @@ def generate_verification_report(
 
 
 def list_verification_reports(
-    db: Session, *, document_id: str | None = None, limit: int = 50
+    db: Session,
+    *,
+    document_id: str | None = None,
+    limit: int = 50,
+    organization_id: str | None = None,
 ) -> list[VerificationReportSummaryOut]:
     stmt = select(VerificationReport).order_by(VerificationReport.created_at.desc()).limit(limit)
+    if organization_id is not None:
+        org_doc_ids = select(Document.id).where(Document.organization_id == organization_id)
+        stmt = stmt.where(VerificationReport.document_id.in_(org_doc_ids))
     if document_id:
         stmt = stmt.where(VerificationReport.document_id == document_id)
     rows = db.scalars(stmt).all()
@@ -677,11 +689,18 @@ def list_verification_reports(
     ]
 
 
-def get_verification_report(db: Session, *, report_id: str) -> VerificationReportOut:
+def get_verification_report(
+    db: Session, *, report_id: str, organization_id: str | None = None
+) -> VerificationReportOut:
     row = db.scalar(select(VerificationReport).where(VerificationReport.id == report_id))
     if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Verification report not found."
+        )
+    if organization_id is not None and row.document and row.document.organization_id != organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verification report belongs to another organization.",
         )
     return VerificationReportOut(
         id=row.id,

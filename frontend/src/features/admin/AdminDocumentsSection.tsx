@@ -4,7 +4,9 @@ import type { DocumentItem, RecipientSummary } from "../../types/domain";
 
 interface Props {
   recipients: RecipientSummary[];
+  categories?: string[];
   onOpenDocument: (documentId: string) => void;
+  onDocumentsChanged?: () => void;
 }
 
 const ACCEPTED_EXTENSIONS =
@@ -16,7 +18,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function AdminDocumentsSection({ recipients, onOpenDocument }: Props) {
+export function AdminDocumentsSection({
+  recipients,
+  categories = ["Confidential Document", "Policy", "Contract", "Audit Report", "Other"],
+  onOpenDocument,
+  onDocumentsChanged,
+}: Props) {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -25,7 +32,7 @@ export function AdminDocumentsSection({ recipients, onOpenDocument }: Props) {
 
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
-  const [docType, setDocType] = useState("BILL_OF_LADING");
+  const [docType, setDocType] = useState(categories[0] || "OTHER");
   const [vesselImo, setVesselImo] = useState("");
   const [voyageRef, setVoyageRef] = useState("");
   const [assignedRecipientId, setAssignedRecipientId] = useState("");
@@ -58,7 +65,8 @@ export function AdminDocumentsSection({ recipients, onOpenDocument }: Props) {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("title", title);
-      formData.append("document_type", docType);
+      formData.append("document_type", docType.toUpperCase().replace(/[^A-Z0-9]+/g, "_"));
+      formData.append("category", docType);
       if (vesselImo.trim()) formData.append("vessel_imo", vesselImo.trim());
       if (voyageRef.trim()) formData.append("voyage_ref", voyageRef.trim());
       if (assignedRecipientId) formData.append("assigned_recipient_id", assignedRecipientId);
@@ -70,6 +78,7 @@ export function AdminDocumentsSection({ recipients, onOpenDocument }: Props) {
       setVoyageRef("");
       setAssignedRecipientId("");
       await loadDocuments(search);
+      onDocumentsChanged?.();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Document upload failed.");
     } finally {
@@ -80,7 +89,7 @@ export function AdminDocumentsSection({ recipients, onOpenDocument }: Props) {
   return (
     <>
       <section className="card span-full">
-        <h3>Upload Official Maritime Document</h3>
+        <h3>Upload Protected Document</h3>
         <p className="muted">
           Computes SHA-256 of original binary contents and stores securely on the server.
           Supported: PDF, DOC, DOCX, TXT, JPG, JPEG, PNG, XLS, XLSX, PPT, PPTX, ZIP.
@@ -96,41 +105,41 @@ export function AdminDocumentsSection({ recipients, onOpenDocument }: Props) {
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Bill of Lading - Voyage 42"
+                placeholder="e.g., Q4 Compliance Audit Report"
                 required
               />
             </label>
 
             <label className="field">
-              <span>Document Type</span>
+              <span>Industry Category</span>
               <select value={docType} onChange={(e) => setDocType(e.target.value)}>
-                <option value="BILL_OF_LADING">Bill of Lading</option>
-                <option value="CREW_MANIFEST">Crew Manifest</option>
-                <option value="PORT_CLEARANCE">Port Clearance</option>
-                <option value="INSPECTION_LOG">Inspection Log</option>
-                <option value="OTHER">Other</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
 
           <div className="grid-two">
             <label className="field">
-              <span>Vessel IMO (optional)</span>
+              <span>Department / Unit Reference (optional)</span>
               <input
                 type="text"
                 value={vesselImo}
                 onChange={(e) => setVesselImo(e.target.value)}
-                placeholder="IMO9123456"
+                placeholder="e.g., DEPT-FIN-01"
               />
             </label>
 
             <label className="field">
-              <span>Voyage Reference (optional)</span>
+              <span>Tracking Reference (optional)</span>
               <input
                 type="text"
                 value={voyageRef}
                 onChange={(e) => setVoyageRef(e.target.value)}
-                placeholder="VOY-2026-11"
+                placeholder="e.g., REF-2026-11"
               />
             </label>
           </div>

@@ -29,6 +29,7 @@ from app.services.ledger_service import append_ledger_block
 from app.services.crypto_service import (
     build_canonical_manifest_json,
     build_canonical_receipt_json,
+    can_unwrap_encrypted_user_key,
     generate_recipient_identity_keys,
     sign_with_encrypted_user_key,
     verify_ed25519_signature,
@@ -43,20 +44,50 @@ def _ensure_admin_signing_key(db: Session, admin_user: User) -> UserKey:
     active_key = db.scalar(
         select(UserKey)
         .where(UserKey.user_id == admin_user.id, UserKey.is_active.is_(True))
-        .order_by(UserKey.created_at.desc())
+        .order_by(UserKey.key_version.desc(), UserKey.created_at.desc())
         .limit(1)
     )
     if active_key is not None:
-        return active_key
+        if can_unwrap_encrypted_user_key(
+            encrypted_private_keys_json=active_key.encrypted_private_keys,
+            key_fingerprint=active_key.key_fingerprint,
+        ):
+            return active_key
 
+        # Preserve historical key row (for manifest public-key verification) and rotate safely
+        now = _utc_now()
+        active_key.is_active = False
+        active_key.key_status = "ROTATED_UNRECOVERABLE"
+        active_key.revoked_at = now
+        active_key.revocation_reason = (
+            "Rotated because prior ephemeral wrapping secret was unavailable after restart."
+        )
+        record_activity(
+            db,
+            action="ADMIN_SIGNING_KEY_ROTATED",
+            actor_id=admin_user.id,
+            target_user_id=admin_user.id,
+            details={"previous_key_fingerprint": active_key.key_fingerprint},
+        )
+
+    max_ver = (
+        db.scalar(select(func.max(UserKey.key_version)).where(UserKey.user_id == admin_user.id))
+        or 0
+    )
     generated = generate_recipient_identity_keys()
     new_key = UserKey(
         user_id=admin_user.id,
+        organization_id=admin_user.organization_id,
+        key_code=f"KEY-{secrets.token_hex(4).upper()}",
+        key_type="X25519+Ed25519",
+        key_version=int(max_ver) + 1,
         signing_public_key=generated.signing_public_key,
         encryption_public_key=generated.encryption_public_key,
         encrypted_private_keys=generated.encrypted_private_keys,
         key_fingerprint=generated.key_fingerprint,
         is_pop_verified=True,
+        verification_status="VERIFIED",
+        key_status="ACTIVE",
         is_active=True,
     )
     db.add(new_key)

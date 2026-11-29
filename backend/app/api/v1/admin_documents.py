@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
@@ -10,12 +10,15 @@ from app.schemas.document import (
     DocumentEncryptDistributeRequest,
     DocumentOut,
     DocumentVerificationOut,
+    EncryptedDataViewerOut,
 )
 from app.schemas.provenance import ManifestVerifyOut
 from app.services.document_service import (
     assign_document_recipient,
     encrypt_and_distribute_document,
     get_document_detail,
+    get_encrypted_data_viewer,
+    get_encrypted_download_bytes,
     list_documents,
     upload_document,
     verify_document_integrity,
@@ -30,19 +33,21 @@ async def admin_upload_document(
     file: UploadFile = File(...),
     title: str = Form(...),
     document_type: str = Form("OTHER"),
+    category: str | None = Form(None),
     vessel_imo: str | None = Form(None),
     voyage_ref: str | None = Form(None),
     assigned_recipient_id: str | None = Form(None),
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> DocumentOut:
-    """Upload an official maritime document, compute SHA-256, and store securely."""
+    """Upload a protected document, compute SHA-256, and store securely."""
     return await upload_document(
         db,
         admin_user=admin_user,
         file=file,
         title=title,
         document_type=document_type,
+        category=category,
         vessel_imo=vessel_imo,
         voyage_ref=voyage_ref,
         assigned_recipient_id=assigned_recipient_id,
@@ -54,26 +59,29 @@ def admin_list_documents(
     q: str | None = Query(default=None),
     document_type: str | None = Query(default=None),
     verification_status: str | None = Query(default=None),
-    _admin_user: User = Depends(require_admin),
+    admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> list[DocumentOut]:
-    """List and search official documents."""
+    """List and search documents in the Admin's organization."""
     return list_documents(
         db,
         q=q,
         document_type=document_type,
         verification_status=verification_status,
+        organization_id=admin_user.organization_id,
     )
 
 
 @router.get("/{document_id}", response_model=DocumentDetailOut)
 def admin_get_document_detail(
     document_id: str,
-    _admin_user: User = Depends(require_admin),
+    admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> DocumentDetailOut:
     """Get document metadata, integrity status, and audit trail."""
-    return get_document_detail(db, document_id=document_id)
+    return get_document_detail(
+        db, document_id=document_id, organization_id=admin_user.organization_id
+    )
 
 
 @router.patch("/{document_id}/assign", response_model=DocumentOut)
@@ -119,6 +127,8 @@ def admin_encrypt_and_distribute(
         admin_user=admin_user,
         document_id=document_id,
         recipient_ids=payload.recipient_ids,
+        key_ids=payload.key_ids,
+        key_selections=payload.key_selections,
     )
 
 
@@ -133,4 +143,38 @@ def admin_verify_distribution_manifest(
         db,
         admin_user=admin_user,
         document_id=document_id,
+    )
+
+
+@router.get("/{document_id}/encrypted-data", response_model=EncryptedDataViewerOut)
+def admin_get_encrypted_data_viewer(
+    document_id: str,
+    recipient_id: str | None = Query(default=None),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> EncryptedDataViewerOut:
+    """Inspect safe ciphertext preview, GCM tag, and per-recipient envelope metadata."""
+    return get_encrypted_data_viewer(
+        db,
+        document_id=document_id,
+        organization_id=admin_user.organization_id,
+        recipient_id=recipient_id,
+    )
+
+
+@router.get("/{document_id}/encrypted-download")
+def admin_download_encrypted_data(
+    document_id: str,
+    recipient_id: str | None = Query(default=None),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Download the encrypted ciphertext package (.enc) for an authorized Admin."""
+    filename, data = get_encrypted_download_bytes(
+        db, admin_user=admin_user, document_id=document_id, recipient_id=recipient_id
+    )
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

@@ -57,7 +57,7 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
             className="portal-tab active"
             onClick={() => onSelectTab("/login/officer")}
           >
-            Officer Login
+            Admin Login
           </button>
           <button
             type="button"
@@ -81,7 +81,7 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
             className="portal-tab"
             onClick={() => onSelectTab("/login/officer")}
           >
-            Officer Login
+            Admin Login
           </button>
           <button
             type="button"
@@ -104,7 +104,7 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
         </div>
         <h2>Choose Your Login Portal</h2>
         <p className="muted">
-          Select your designated portal to access Maritime ProvenanceGuard.
+          Select your designated portal to access ProvenanceGuard.
         </p>
       </div>
 
@@ -112,8 +112,8 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
         <div className="card portal-option">
           <div className="portal-option-body">
             <OfficerPortalIcon />
-            <h3>Officer Login</h3>
-            <p className="muted">Access administrative features and oversight tools.</p>
+            <h3>Admin Login</h3>
+            <p className="muted">Access administrative, encryption, ledger, and forensic tools.</p>
           </div>
           <button
             type="button"

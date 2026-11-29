@@ -5,7 +5,7 @@ import os
 import secrets
 from dataclasses import dataclass
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
@@ -164,6 +164,9 @@ def wrap_dek_for_recipient(
     document_id: str,
     document_code: str,
     recipient_id: str,
+    organization_id: str | None = None,
+    key_id: str | None = None,
+    key_version: int | None = None,
 ) -> WrappedDekEnvelopeResult:
     """Protect a 256-bit DEK for a recipient using ephemeral X25519 + HKDF-SHA256 + AES-256-GCM."""
     recipient_pub_raw = base64.b64decode(recipient_encryption_public_key_b64)
@@ -186,13 +189,21 @@ def wrap_dek_for_recipient(
     ).derive(shared_secret)
 
     wrap_nonce = os.urandom(12)
+    aad_payload: dict[str, str | int] = {
+        "v": 1,
+        "document_id": document_id,
+        "document_code": document_code,
+        "recipient_id": recipient_id,
+    }
+    if organization_id is not None:
+        aad_payload["organization_id"] = organization_id
+    if key_id is not None:
+        aad_payload["key_id"] = key_id
+    if key_version is not None:
+        aad_payload["key_version"] = key_version
+
     envelope_aad = json.dumps(
-        {
-            "v": 1,
-            "document_id": document_id,
-            "document_code": document_code,
-            "recipient_id": recipient_id,
-        },
+        aad_payload,
         separators=(",", ":"),
         sort_keys=True,
     )
@@ -250,6 +261,24 @@ def decrypt_document_package_offline(
     if not secrets.compare_digest(actual_sha256, expected_sha256):
         raise ValueError("Decrypted document SHA-256 hash mismatch.")
     return plaintext
+
+
+def can_unwrap_encrypted_user_key(
+    *,
+    encrypted_private_keys_json: str,
+    key_fingerprint: str,
+) -> bool:
+    """Verify whether a server-managed encrypted key bundle can be decrypted with the active KEK."""
+    try:
+        bundle_meta = json.loads(encrypted_private_keys_json)
+        nonce = base64.b64decode(bundle_meta["nonce"])
+        ciphertext = base64.b64decode(bundle_meta["ciphertext"])
+        aesgcm = AESGCM(_derive_key_wrapping_key())
+        plaintext = aesgcm.decrypt(nonce, ciphertext, key_fingerprint.encode("ascii"))
+        keys_dict = json.loads(plaintext.decode("utf-8"))
+        return bool(keys_dict.get("ed25519"))
+    except (InvalidTag, KeyError, ValueError, TypeError):
+        return False
 
 
 def sign_with_encrypted_user_key(

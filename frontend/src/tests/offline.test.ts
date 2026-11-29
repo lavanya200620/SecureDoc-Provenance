@@ -120,8 +120,6 @@ async function createTestEncryptedPackage(
     mime_type: "application/pdf",
     file_size_bytes: plaintextBytes.byteLength,
     sha256_hash: shaHex,
-    original_sha256_hash: shaHex,
-    watermark_status: "EMBEDDED",
     encrypted_sha256_hash: encryptedShaHex,
     encryption_algorithm: "AES-256-GCM",
     encryption_nonce: toBase64(encNonce),

@@ -701,6 +701,18 @@ th {
   background-color: #c53030;
 }
 
+.auth-card-wide {
+  max-width: 680px;
+}
+
+.alert.info {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background-color: #eaf5ff;
+  border: 1px solid #8fc5f0;
+  color: #164b7a;
+}
+
 @media (max-width: 860px) {
   .dashboard-layout {
     grid-template-columns: 1fr;
@@ -717,5 +729,232 @@ th {
 
   .welcome-card {
     padding: 1.75rem 1.25rem;
+  }
+}
+
+/* ProvenanceGuard General-Purpose Layout & Components */
+.admin-layout {
+  display: grid;
+  grid-template-columns: 250px 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.admin-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 75vh;
+  position: sticky;
+  top: 1rem;
+  gap: 0.75rem;
+}
+
+.sidebar-org {
+  font-weight: 700;
+  color: #164b7a;
+  font-size: 1rem;
+}
+
+.sidebar-industry {
+  font-size: 0.8rem;
+  color: #398bcb;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.sidebar-link {
+  width: 100%;
+  text-align: left;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #263746;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sidebar-link:hover {
+  background-color: #eaf5ff;
+  color: #164b7a;
+}
+
+.sidebar-link.active {
+  background-color: #398bcb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.sidebar-bottom {
+  margin-top: auto;
+  padding-top: 0.75rem;
+  border-top: 1px solid #c9e2f8;
+}
+
+.admin-content {
+  min-width: 0;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.stat-box {
+  background-color: #eaf5ff;
+  border: 1px solid #c9e2f8;
+  border-radius: 0.6rem;
+  padding: 0.9rem 1rem;
+}
+
+.stat-label {
+  font-size: 0.8rem;
+  color: #4f6b84;
+  margin-bottom: 0.25rem;
+}
+
+.stat-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #164b7a;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+}
+
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+}
+
+.label {
+  display: block;
+  font-size: 0.78rem;
+  color: #4f6b84;
+  margin-bottom: 0.15rem;
+}
+
+.industry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+}
+
+.industry-chip {
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid #c9e2f8;
+  background-color: #ffffff;
+  color: #164b7a;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.industry-chip:hover {
+  background-color: #eaf5ff;
+}
+
+.industry-chip.active {
+  background-color: #398bcb;
+  border-color: #398bcb;
+  color: #ffffff;
+}
+
+.profile-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.profile-avatar-img {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid #8fc5f0;
+}
+
+.profile-avatar-placeholder {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background-color: #eaf5ff;
+  border: 2px solid #8fc5f0;
+  color: #164b7a;
+  font-weight: 700;
+  font-size: 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pagination-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 0.5rem;
+}
+
+.row-selected {
+  background-color: #eaf5ff;
+}
+
+.hash-break {
+  word-break: break-all;
+  font-size: 0.8rem;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.small {
+  font-size: 0.8rem;
+}
+
+.auth-card-wide {
+  max-width: 680px;
+}
+
+.alert.info {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background-color: #eaf5ff;
+  border: 1px solid #8fc5f0;
+  color: #164b7a;
+}
+
+@media (max-width: 860px) {
+  .admin-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-sidebar {
+    position: static;
+    min-height: auto;
   }
 }

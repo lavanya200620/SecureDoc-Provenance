@@ -64,3 +64,8 @@ Thumbs.db
 
 # TypeScript build cache
 *.tsbuildinfo
+
+# Local database backups
+*.db.bak*
+*.sqlite.bak*
+*.sqlite3.bak*

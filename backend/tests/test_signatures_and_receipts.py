@@ -158,6 +158,15 @@ def test_receipt_signatures_pop_binding_replay_and_revocation(client: TestClient
     )
     assert good_pop.status_code == 201
     assert good_pop.json()["is_pop_verified"] is True
+    assert good_pop.json()["verification_status"] == "PENDING"
+    assert (
+        client.post(
+            f"/api/v1/admin/keys/{good_pop.json()['id']}/verify",
+            headers=admin_headers,
+            json={"decision": "VERIFIED"},
+        ).status_code
+        == 200
+    )
 
     # Upload & encrypt document for recipient
     up = client.post(
@@ -358,3 +367,113 @@ def test_receipt_signatures_pop_binding_replay_and_revocation(client: TestClient
         },
     )
     assert revoked_sub.status_code in (401, 403)
+
+
+def test_admin_signing_key_unwrap_and_safe_rotation_on_secret_mismatch(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings
+    from app.models.user import User, UserKey
+    from app.services.crypto_service import (
+        can_unwrap_encrypted_user_key,
+        generate_recipient_identity_keys,
+        sign_with_encrypted_user_key,
+        verify_ed25519_signature,
+    )
+
+    # 1. Verify encryption/decryption compatibility with current secret
+    keys = generate_recipient_identity_keys()
+    assert can_unwrap_encrypted_user_key(
+        encrypted_private_keys_json=keys.encrypted_private_keys,
+        key_fingerprint=keys.key_fingerprint,
+    )
+    msg = b"canonical-manifest-payload"
+    sig = sign_with_encrypted_user_key(
+        encrypted_private_keys_json=keys.encrypted_private_keys,
+        key_fingerprint=keys.key_fingerprint,
+        message_bytes=msg,
+    )
+    assert verify_ed25519_signature(
+        signing_public_key_b64=keys.signing_public_key,
+        message_bytes=msg,
+        signature_b64=sig,
+    )
+
+    # 2. Simulate legacy Admin key encrypted under a lost ephemeral secret
+    admin_login = client.post(
+        "/api/v1/auth/admin/login",
+        json={"username": "officer_test", "password": "OfficerStrongPassword!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+    admin_user = db_session.scalar(select(User).where(User.username == "officer_test"))
+    assert admin_user is not None
+
+    monkeypatch.setattr(settings, "key_encryption_secret", "a" * 64)
+    stale_bundle = generate_recipient_identity_keys()
+    for existing in db_session.scalars(select(UserKey).where(UserKey.user_id == admin_user.id)).all():
+        existing.is_active = False
+    stale_row = UserKey(
+        user_id=admin_user.id,
+        organization_id=admin_user.organization_id,
+        key_code="KEY-STALE01",
+        key_type="X25519+Ed25519",
+        key_version=9,
+        signing_public_key=stale_bundle.signing_public_key,
+        encryption_public_key=stale_bundle.encryption_public_key,
+        encrypted_private_keys=stale_bundle.encrypted_private_keys,
+        key_fingerprint=stale_bundle.key_fingerprint,
+        is_pop_verified=True,
+        verification_status="VERIFIED",
+        key_status="ACTIVE",
+        is_active=True,
+    )
+    db_session.add(stale_row)
+    db_session.commit()
+
+    # Restore current KEK (simulating server restart with a different secret)
+    monkeypatch.setattr(settings, "key_encryption_secret", "b" * 64)
+    assert not can_unwrap_encrypted_user_key(
+        encrypted_private_keys_json=stale_row.encrypted_private_keys,
+        key_fingerprint=stale_row.key_fingerprint,
+    )
+
+    # Create recipient + upload document + encrypt & distribute
+    rec = client.post(
+        "/api/v1/admin/recipients",
+        headers=admin_headers,
+        json={
+            "recipient_id": "RCP-ROT-01",
+            "full_name": "Rotation Tester",
+            "initial_password": "StrongPassword!123",
+            "status": "ACTIVE",
+        },
+    )
+    assert rec.status_code == 201
+    rec_id = rec.json()["recipient"]["id"]
+
+    up = client.post(
+        "/api/v1/admin/documents",
+        headers=admin_headers,
+        files={"file": ("rot.pdf", b"%PDF-1.7\nManifest signing test\n", "application/pdf")},
+        data={"title": "Rotation Manifest Doc"},
+    )
+    assert up.status_code == 201
+    doc_id = up.json()["id"]
+
+    enc = client.post(
+        f"/api/v1/admin/documents/{doc_id}/encrypt",
+        headers=admin_headers,
+        json={"recipient_ids": [rec_id]},
+    )
+    assert enc.status_code == 200, enc.text
+    assert enc.json()["distribution_manifest"] is not None
+
+    # Verify manifest signature succeeds and stale key was preserved (not deleted)
+    vm = client.post(f"/api/v1/admin/documents/{doc_id}/verify-manifest", headers=admin_headers)
+    assert vm.status_code == 200
+    assert vm.json()["signature_valid"] is True
+
+    db_session.refresh(stale_row)
+    assert stale_row.is_active is False
+    assert stale_row.key_status == "ROTATED_UNRECOVERABLE"

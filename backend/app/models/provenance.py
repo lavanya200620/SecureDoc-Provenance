@@ -111,6 +111,10 @@ class DocumentWatermark(Base):
     derivative_encryption_nonce: Mapped[str | None] = mapped_column(String(64), nullable=True)
     derivative_document_aad: Mapped[str | None] = mapped_column(Text, nullable=True)
     derivative_encrypted_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    watermark_details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verification_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="VERIFIED"
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
@@ -132,6 +136,12 @@ class LeakInvestigation(Base):
     )
     investigator_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("organization_settings.id", ondelete="SET NULL", use_alter=True, name="fk_inv_org_id"),
+        nullable=True,
+        index=True,
     )
     suspected_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_extension: Mapped[str] = mapped_column(String(16), nullable=False)

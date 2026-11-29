@@ -1,4 +1,4 @@
-export type UserRole = "ADMIN" | "RECIPIENT";
+export type UserRole = "SUPER_ADMIN" | "ADMIN" | "RECIPIENT";
 
 export type AccountStatus = "ACTIVE" | "PENDING_ENROLLMENT" | "INACTIVE" | "REVOKED";
 
@@ -7,11 +7,206 @@ export interface AuthenticatedUser {
   username: string;
   full_name: string;
   email: string | null;
+  phone?: string | null;
+  organization_id?: string | null;
+  organization?: string | null;
+  department?: string | null;
+  designation?: string | null;
+  profile_picture?: string | null;
   role: UserRole;
   status: AccountStatus;
   recipient_code: string | null;
   vessel_or_unit: string | null;
   last_login_at: string | null;
+}
+
+export type IndustryType =
+  | "Government"
+  | "Defence"
+  | "Healthcare"
+  | "Education"
+  | "Banking"
+  | "Corporate"
+  | "Legal"
+  | "Research"
+  | "Custom";
+
+export interface OrganizationSetting {
+  id: string;
+  organization_name: string;
+  industry_type: IndustryType;
+  custom_industry_name: string | null;
+  organization_type?: string | null;
+  department?: string | null;
+  categories: string[];
+  setup_completed: boolean;
+  updated_at: string;
+  industry_presets: Record<string, string[]>;
+}
+
+export interface SuperAdminOverview {
+  total_organizations: number;
+  total_org_admins: number;
+  total_successful_logins: number;
+  total_documents_protected: number;
+  total_recipients_enrolled: number;
+  total_ledger_blocks: number;
+  industry_breakdown: { industry_type: string; count: number }[];
+}
+
+export interface SuperAdminOrganization {
+  id: string;
+  organization_name: string;
+  industry_type: string;
+  custom_industry_name: string | null;
+  organization_type: string | null;
+  department: string | null;
+  setup_completed: boolean;
+  admin_name: string;
+  admin_username: string;
+  admin_email: string | null;
+  admin_phone: string | null;
+  document_count: number;
+  recipient_count: number;
+  created_at: string;
+}
+
+export interface AdminLoginHistoryEntry {
+  id: string;
+  login_id: string;
+  admin_name: string;
+  username: string;
+  role: string;
+  organization_name: string | null;
+  industry_type: string | null;
+  login_status: string;
+  login_at: string;
+}
+
+export interface EnvelopeViewerSummary {
+  recipient_id: string;
+  recipient_code: string;
+  recipient_name: string;
+  key_id: string | null;
+  key_version: number;
+  recipient_key_fingerprint: string;
+  key_wrap_algorithm: string;
+  ephemeral_public_key: string;
+  wrap_nonce: string;
+  envelope_aad: string;
+  encrypted_file_reference: string | null;
+  file_sha256: string | null;
+}
+
+export interface EncryptedDataViewer {
+  document_id: string;
+  document_code: string;
+  title: string;
+  original_filename: string;
+  selected_recipient_id?: string | null;
+  selected_recipient_code?: string | null;
+  sha256_hash: string;
+  derivative_sha256?: string | null;
+  encrypted_sha256_hash: string | null;
+  encryption_algorithm: string | null;
+  key_reference_id: string | null;
+  encryption_nonce: string | null;
+  document_aad: string | null;
+  gcm_auth_tag_hex?: string | null;
+  gcm_auth_tag_b64?: string | null;
+  integrity_verified?: boolean;
+  encrypted_size_bytes: number | null;
+  encrypted_at: string | null;
+  encryption_status: "ENCRYPTED" | "UNENCRYPTED";
+  ciphertext_preview_b64: string | null;
+  ciphertext_preview_hex: string | null;
+  envelopes?: EnvelopeViewerSummary[];
+}
+
+export interface DocumentDistributionItem {
+  id: string;
+  document_id: string;
+  document_code: string;
+  document_title: string;
+  uploader_name: string;
+  organization_id: string | null;
+  recipient_id: string;
+  recipient_code: string;
+  recipient_name: string;
+  key_id: string | null;
+  key_version: number;
+  watermark_id: string | null;
+  original_sha256: string;
+  derivative_sha256: string | null;
+  encrypted_sha256: string | null;
+  encryption_algorithm: string | null;
+  distribution_status: string;
+  verification_status: string;
+  decryption_status: string;
+  failure_reason: string | null;
+  distributed_at: string;
+}
+
+export interface ReportableEventItem {
+  event_id: string;
+  action: string;
+  actor_id: string | null;
+  actor_name: string;
+  target_user_id: string | null;
+  target_name: string | null;
+  target_code: string | null;
+  document_id: string | null;
+  document_code: string | null;
+  organization: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface WatermarkAssignment {
+  id: string;
+  watermark_id: string;
+  document_id: string;
+  document_code: string;
+  document_title: string;
+  recipient_id: string;
+  recipient_code: string;
+  recipient_name: string;
+  watermark_status: string;
+  verification_status: string;
+  algorithm: string;
+  original_sha256: string;
+  derivative_sha256: string;
+  derivative_encrypted_sha256: string | null;
+  file_reference: string;
+  watermark_details: string | null;
+  created_at: string;
+}
+
+export interface AdminDashboardStats {
+  total_documents: number;
+  encrypted_documents: number;
+  unencrypted_documents: number;
+  verified_documents: number;
+  unverified_documents: number;
+  tampered_documents: number;
+  total_recipients: number;
+  active_recipients: number;
+  total_watermarks: number;
+  embedded_watermarks: number;
+  total_receipts: number;
+  total_ledger_blocks: number;
+  total_investigations: number;
+  matched_investigations: number;
+  documents_by_category: { category: string; count: number }[];
+  documents_by_status: { status: string; count: number }[];
+}
+
+export interface RecipientDashboardStats {
+  assigned_documents: number;
+  encrypted_documents: number;
+  verified_documents: number;
+  decryption_receipts: number;
+  active_devices: number;
 }
 
 export interface TokenResponse {
@@ -21,14 +216,139 @@ export interface TokenResponse {
   user: AuthenticatedUser;
 }
 
+export interface PublicOrganizationOption {
+  id: string;
+  organization_name: string;
+  industry_type: string;
+}
+
 export interface PublicKeyInfo {
   id: string;
+  key_code?: string | null;
+  key_type?: string;
+  key_version?: number;
+  organization_id?: string | null;
   signing_public_key: string;
   encryption_public_key: string;
   key_fingerprint: string;
+  is_pop_verified?: boolean;
+  verification_status?: string;
+  key_status?: string;
   is_active: boolean;
+  verified_at?: string | null;
   revoked_at: string | null;
+  revocation_reason?: string | null;
   created_at: string;
+}
+
+export interface AdminKeyManagementItem {
+  id: string;
+  key_code: string;
+  recipient_id: string;
+  recipient_code: string;
+  recipient_name: string;
+  organization_id: string | null;
+  organization_name: string;
+  key_type: string;
+  key_version: number;
+  signing_public_key: string;
+  encryption_public_key: string;
+  key_fingerprint: string;
+  is_pop_verified: boolean;
+  verification_status: string;
+  key_status: string;
+  is_active: boolean;
+  verified_at: string | null;
+  retired_at?: string | null;
+  retirement_reason?: string | null;
+  revoked_at: string | null;
+  revocation_reason: string | null;
+  compromised_at?: string | null;
+  compromise_reason?: string | null;
+  distribution_count?: number;
+  last_distributed_at?: string | null;
+  created_at: string;
+}
+
+export interface KeyDocumentMappingItem {
+  distribution_id: string;
+  document_id: string;
+  document_code: string;
+  document_title: string;
+  recipient_id: string;
+  recipient_code: string;
+  recipient_name: string;
+  key_id: string;
+  key_code: string;
+  key_version: number;
+  key_fingerprint: string | null;
+  key_status: string;
+  distribution_status: string;
+  distributed_at: string;
+}
+
+export interface KeySecurityIncidentItem {
+  id: string;
+  incident_code: string;
+  key_id: string;
+  key_code: string;
+  key_version: number;
+  key_fingerprint: string;
+  recipient_id: string;
+  recipient_code: string;
+  recipient_name: string;
+  organization_id: string | null;
+  incident_type: string;
+  severity: string;
+  reason: string;
+  affected_document_count: number;
+  affected_document_ids: string[];
+  limitation_notice: string;
+  replacement_key_id: string | null;
+  replacement_key_code: string | null;
+  redistribution_status: string;
+  reported_at: string;
+  resolved_at: string | null;
+}
+
+export interface RedistributeCompromisedResult {
+  incident_id: string;
+  incident_code: string;
+  replacement_key_id: string;
+  replacement_key_version: number;
+  redistributed_document_ids: string[];
+  skipped_document_ids: string[];
+  redistribution_status: string;
+}
+
+export interface RecipientKeyDocumentItem {
+  document_id: string;
+  document_code: string;
+  title: string;
+  classification: string;
+  distributed_at: string;
+  distribution_status: string;
+}
+
+export interface RecipientKeyHistoryItem {
+  id: string;
+  key_code: string;
+  key_type: string;
+  key_version: number;
+  key_fingerprint: string;
+  verification_status: string;
+  key_status: string;
+  is_active: boolean;
+  is_pop_verified: boolean;
+  created_at: string;
+  verified_at: string | null;
+  retired_at?: string | null;
+  retirement_reason?: string | null;
+  revoked_at: string | null;
+  revocation_reason: string | null;
+  compromised_at?: string | null;
+  compromise_reason?: string | null;
+  associated_documents: RecipientKeyDocumentItem[];
 }
 
 export interface DeviceInfo {
@@ -57,6 +377,9 @@ export interface RecipientSummary {
   username: string;
   full_name: string;
   email: string | null;
+  phone?: string | null;
+  department?: string | null;
+  designation?: string | null;
   vessel_or_unit: string | null;
   status: AccountStatus;
   key_fingerprint: string | null;
@@ -85,6 +408,10 @@ export interface RecipientProfile {
   username: string;
   full_name: string;
   email: string | null;
+  phone?: string | null;
+  department?: string | null;
+  designation?: string | null;
+  profile_picture?: string | null;
   vessel_or_unit: string | null;
   status: AccountStatus;
   last_login_at: string | null;
@@ -96,12 +423,21 @@ export interface RecipientProfile {
 export interface RecipientDecryptionHistoryItem {
   id: string;
   event_id: string;
+  event_type?: string;
   document_id: string;
   document_code: string;
   document_title: string;
+  recipient_id?: string;
+  distribution_id?: string | null;
+  key_id?: string | null;
+  key_code?: string | null;
+  key_version?: number | null;
   device_name: string;
   device_sequence_no: number;
   decryption_result: string;
+  failure_category?: string | null;
+  ciphertext_integrity_verified?: boolean;
+  authentication_verified?: boolean;
   signature_verified: boolean;
   verification_status: string;
   event_timestamp: string;
@@ -131,6 +467,7 @@ export interface DocumentItem {
   document_code: string;
   title: string;
   document_type: string;
+  category?: string | null;
   vessel_imo: string | null;
   voyage_ref: string | null;
   original_filename: string;
@@ -149,6 +486,7 @@ export interface DocumentItem {
   last_verification_status: VerificationStatus;
   is_encrypted: boolean;
   encryption_algorithm: string | null;
+  key_reference_id?: string | null;
   encryption_nonce: string | null;
   encrypted_sha256_hash: string | null;
   encrypted_size_bytes: number | null;
@@ -354,6 +692,7 @@ export interface DocumentDetail {
   envelopes: DocumentEnvelopeSummary[];
   distribution_manifest: DistributionManifest | null;
   watermarks: WatermarkSummary[];
+  distributions?: DocumentDistributionItem[];
   audit_trail: ActivityLogEntry[];
 }
 
@@ -411,6 +750,7 @@ export interface RecipientDocumentSummary {
   document_code: string;
   title: string;
   document_type: string;
+  category?: string | null;
   vessel_imo: string | null;
   voyage_ref: string | null;
   original_filename: string;
@@ -421,16 +761,22 @@ export interface RecipientDocumentSummary {
   is_encrypted: boolean;
   encryption_algorithm: string | null;
   encrypted_at: string | null;
-  watermark_status?: string;
-  watermark_algorithm?: string | null;
-  watermark_id?: string | null;
-  derivative_sha256?: string | null;
+  distribution_id?: string | null;
+  distribution_status?: string | null;
+  distributed_at?: string | null;
+  key_id?: string | null;
+  key_code?: string | null;
+  key_version?: number | null;
 }
 
 export interface RecipientKeyEnvelope {
   id: string;
   document_id: string;
   recipient_id: string;
+  distribution_id?: string | null;
+  key_id?: string | null;
+  key_code?: string | null;
+  key_version?: number | null;
   recipient_key_fingerprint: string;
   key_wrap_algorithm: string;
   ephemeral_public_key: string;
@@ -450,14 +796,43 @@ export interface EncryptedDocumentPackage {
   mime_type: string;
   file_size_bytes: number;
   sha256_hash: string;
-  original_sha256_hash?: string | null;
-  watermark_status?: string;
   encrypted_sha256_hash: string;
   encryption_algorithm: string;
   encryption_nonce: string;
   document_aad: string;
   ciphertext_b64: string;
   envelope: RecipientKeyEnvelope;
+}
+
+export interface RecipientEncryptedViewer {
+  document_id: string;
+  document_code: string;
+  title: string;
+  original_filename: string;
+  file_extension: string;
+  mime_type: string;
+  original_file_size_bytes: number;
+  encrypted_file_size_bytes: number | null;
+  encrypted_file_format: string;
+  encrypted_sha256: string | null;
+  encryption_algorithm: string;
+  encryption_timestamp: string | null;
+  encryption_nonce: string | null;
+  document_aad: string | null;
+  gcm_auth_tag_hex: string | null;
+  gcm_auth_tag_b64: string | null;
+  integrity_verified: boolean;
+  is_decrypted: boolean;
+  distribution_id: string | null;
+  key_id: string | null;
+  key_code: string | null;
+  key_version: number;
+  recipient_key_fingerprint: string;
+  key_wrap_algorithm: string;
+  envelope_aad: string;
+  wrap_nonce: string;
+  ciphertext_preview_b64: string | null;
+  ciphertext_preview_hex: string | null;
 }
 
 export interface DocumentVerificationResult {

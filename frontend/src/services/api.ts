@@ -1,32 +1,50 @@
 import type {
   ActivityLogEntry,
+  AdminDashboardStats,
+  AdminKeyManagementItem,
+  KeyDocumentMappingItem,
+  KeySecurityIncidentItem,
+  RecipientKeyHistoryItem,
+  RedistributeCompromisedResult,
+  AdminLoginHistoryEntry,
   AuthenticatedUser,
   CryptographicActivityItem,
   DecryptionReceiptCreate,
   DecryptionReceiptOut,
   DocumentDetail,
+  DocumentDistributionItem,
   DocumentItem,
   DocumentVerificationResult,
+  EncryptedDataViewer,
   EncryptedDocumentPackage,
+  IndustryType,
   InvestigationReport,
   LeakInvestigation,
   LedgerBlock,
   LedgerOverview,
   LedgerVerificationResult,
   ManifestVerifyResult,
+  OrganizationSetting,
   ProvenanceReport,
   PublicKeyInfo,
+  PublicOrganizationOption,
   ReceiptSyncBatchResponse,
   RecipientActivityResponse,
   RecipientCreateResponse,
+  RecipientDashboardStats,
   RecipientDetail,
+  RecipientEncryptedViewer,
   RecipientDocumentSummary,
   RecipientProfile,
   RecipientSummary,
   RecipientSyncStatus,
+  ReportableEventItem,
+  SuperAdminOrganization,
+  SuperAdminOverview,
   TokenResponse,
   VerificationReport,
   VerificationReportSummary,
+  WatermarkAssignment,
 } from "../types/domain";
 import { getStoredToken } from "./authStorage";
 
@@ -43,7 +61,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
-  if (!headers.has("Content-Type") && init.body) {
+  if (!headers.has("Content-Type") && init.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
   if (token) {
@@ -68,13 +86,41 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const authApi = {
+  listOrganizations(): Promise<PublicOrganizationOption[]> {
+    return request<PublicOrganizationOption[]>("/auth/organizations");
+  },
   adminLogin(username: string, password: string): Promise<TokenResponse> {
     return request<TokenResponse>("/auth/admin/login", {
       method: "POST",
       body: JSON.stringify({ username, password }),
     });
   },
+  registerOrganization(payload: {
+    organization_name: string;
+    industry_type: IndustryType;
+    custom_industry_name?: string | null;
+    organization_type?: string | null;
+    department?: string | null;
+    admin_full_name: string;
+    admin_username: string;
+    email?: string | null;
+    phone?: string | null;
+    password: string;
+    confirm_password: string;
+  }): Promise<TokenResponse> {
+    return request<TokenResponse>("/auth/organization/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  superAdminLogin(username: string, password: string): Promise<TokenResponse> {
+    return request<TokenResponse>("/auth/super-admin/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+  },
   recipientLogin(payload: {
+    organization_id?: string;
     recipient_id: string;
     password: string;
     device_identifier?: string;
@@ -87,6 +133,7 @@ export const authApi = {
     });
   },
   recipientEnroll(payload: {
+    organization_id?: string;
     recipient_id: string;
     temporary_credential: string;
     new_password: string;
@@ -105,22 +152,251 @@ export const authApi = {
   logout(): Promise<void> {
     return request<void>("/auth/logout", { method: "POST" });
   },
+  updateAdminProfile(payload: {
+    full_name: string;
+    username: string;
+    email?: string | null;
+    phone?: string | null;
+    organization?: string | null;
+    department?: string | null;
+    designation?: string | null;
+    profile_picture?: string | null;
+  }): Promise<AuthenticatedUser> {
+    return request<AuthenticatedUser>("/auth/admin/profile", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+  updateRecipientProfile(payload: {
+    full_name: string;
+    email?: string | null;
+    phone?: string | null;
+    department?: string | null;
+    designation?: string | null;
+    profile_picture?: string | null;
+  }): Promise<AuthenticatedUser> {
+    return request<AuthenticatedUser>("/auth/recipient/profile", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+  changePassword(current_password: string, new_password: string): Promise<void> {
+    return request<void>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    });
+  },
 };
 
 export const adminApi = {
+  getOrganization(): Promise<OrganizationSetting> {
+    return request<OrganizationSetting>("/admin/organization");
+  },
+  updateOrganization(payload: {
+    organization_name: string;
+    industry_type: IndustryType;
+    custom_industry_name?: string | null;
+    organization_type?: string | null;
+    department?: string | null;
+    categories?: string[];
+  }): Promise<OrganizationSetting> {
+    return request<OrganizationSetting>("/admin/organization", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+  getDashboardStats(): Promise<AdminDashboardStats> {
+    return request<AdminDashboardStats>("/admin/dashboard/stats");
+  },
+  listWatermarks(params?: {
+    q?: string;
+    watermark_status?: string;
+    recipient_id?: string;
+    document_id?: string;
+  }): Promise<WatermarkAssignment[]> {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set("q", params.q);
+    if (params?.watermark_status) sp.set("watermark_status", params.watermark_status);
+    if (params?.recipient_id) sp.set("recipient_id", params.recipient_id);
+    if (params?.document_id) sp.set("document_id", params.document_id);
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    return request<WatermarkAssignment[]>(`/admin/watermarks${qs}`);
+  },
+  getEncryptedDataViewer(documentId: string, recipientId?: string): Promise<EncryptedDataViewer> {
+    const qs = recipientId ? `?recipient_id=${encodeURIComponent(recipientId)}` : "";
+    return request<EncryptedDataViewer>(
+      `/admin/documents/${encodeURIComponent(documentId)}/encrypted-data${qs}`
+    );
+  },
+  async downloadEncryptedData(documentId: string, recipientId?: string): Promise<Blob> {
+    const token = getStoredToken();
+    const qs = recipientId ? `?recipient_id=${encodeURIComponent(recipientId)}` : "";
+    const res = await fetch(
+      `${API_BASE}/admin/documents/${encodeURIComponent(documentId)}/encrypted-download${qs}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) {
+      throw new ApiError("Failed to download encrypted data.", res.status);
+    }
+    return res.blob();
+  },
+  listDistributions(params?: {
+    document_id?: string;
+    recipient_id?: string;
+    distribution_status?: string;
+    q?: string;
+  }): Promise<DocumentDistributionItem[]> {
+    const sp = new URLSearchParams();
+    if (params?.document_id) sp.set("document_id", params.document_id);
+    if (params?.recipient_id) sp.set("recipient_id", params.recipient_id);
+    if (params?.distribution_status) sp.set("distribution_status", params.distribution_status);
+    if (params?.q) sp.set("q", params.q);
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    return request<DocumentDistributionItem[]>(`/admin/distributions${qs}`);
+  },
+  listReportableEvents(params?: { action?: string; q?: string }): Promise<ReportableEventItem[]> {
+    const sp = new URLSearchParams();
+    if (params?.action) sp.set("action", params.action);
+    if (params?.q) sp.set("q", params.q);
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    return request<ReportableEventItem[]>(`/admin/reports/events${qs}`);
+  },
+  async downloadEventReport(eventId: string, format: "pdf" | "csv" | "json"): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(
+      `${API_BASE}/admin/reports/events/${encodeURIComponent(eventId)}/export/${format}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) throw new ApiError("Failed to download event report.", res.status);
+    return res.blob();
+  },
+  async downloadDistributionsReport(
+    format: "pdf" | "csv" | "json",
+    documentId?: string,
+    recipientId?: string
+  ): Promise<Blob> {
+    const token = getStoredToken();
+    const sp = new URLSearchParams();
+    if (documentId) sp.set("document_id", documentId);
+    if (recipientId) sp.set("recipient_id", recipientId);
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    const res = await fetch(`${API_BASE}/admin/reports/distributions/export/${format}${qs}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError("Failed to download distribution report.", res.status);
+    return res.blob();
+  },
+  async downloadAuditHistoryReport(format: "pdf" | "csv" | "json"): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE}/admin/reports/audit-history/export/${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError("Failed to download audit history report.", res.status);
+    return res.blob();
+  },
+  async downloadKeyLifecycleReport(format: "pdf" | "csv" | "json"): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE}/admin/reports/key-lifecycle/export/${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError("Failed to download key lifecycle report.", res.status);
+    return res.blob();
+  },
+  async downloadKeyIncidentsReport(format: "pdf" | "csv" | "json"): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE}/admin/reports/key-incidents/export/${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError("Failed to download key incidents report.", res.status);
+    return res.blob();
+  },
   listRecipients(): Promise<RecipientSummary[]> {
     return request<RecipientSummary[]>("/admin/recipients");
+  },
+  listRecipientKeys(recipientId?: string): Promise<AdminKeyManagementItem[]> {
+    const qs = recipientId ? `?recipient_id=${encodeURIComponent(recipientId)}` : "";
+    return request<AdminKeyManagementItem[]>(`/admin/keys${qs}`);
+  },
+  verifyRecipientKey(
+    keyId: string,
+    decision: "VERIFIED" | "REJECTED",
+    reason?: string
+  ): Promise<AdminKeyManagementItem> {
+    return request<AdminKeyManagementItem>(`/admin/keys/${encodeURIComponent(keyId)}/verify`, {
+      method: "POST",
+      body: JSON.stringify({ decision, reason }),
+    });
+  },
+  retireRecipientKey(keyId: string, reason: string): Promise<AdminKeyManagementItem> {
+    return request<AdminKeyManagementItem>(`/admin/keys/${encodeURIComponent(keyId)}/retire`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+  revokeRecipientKey(keyId: string, reason?: string): Promise<AdminKeyManagementItem> {
+    return request<AdminKeyManagementItem>(`/admin/keys/${encodeURIComponent(keyId)}/revoke`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+  reportCompromisedKey(keyId: string, reason: string): Promise<KeySecurityIncidentItem> {
+    return request<KeySecurityIncidentItem>(`/admin/keys/${encodeURIComponent(keyId)}/compromise`, {
+      method: "POST",
+      body: JSON.stringify({ reason, confirm_compromise: true }),
+    });
+  },
+  listKeyDocuments(keyId: string): Promise<KeyDocumentMappingItem[]> {
+    return request<KeyDocumentMappingItem[]>(`/admin/keys/${encodeURIComponent(keyId)}/documents`);
+  },
+  listKeyIncidents(keyId?: string): Promise<KeySecurityIncidentItem[]> {
+    const qs = keyId ? `?key_id=${encodeURIComponent(keyId)}` : "";
+    return request<KeySecurityIncidentItem[]>(`/admin/key-incidents${qs}`);
+  },
+  redistributeKeyIncident(incidentId: string): Promise<RedistributeCompromisedResult> {
+    return request<RedistributeCompromisedResult>(
+      `/admin/key-incidents/${encodeURIComponent(incidentId)}/redistribute`,
+      { method: "POST" }
+    );
   },
   createRecipient(payload: {
     full_name: string;
     email?: string;
     recipient_id?: string;
+    phone?: string;
+    department?: string;
+    designation?: string;
     vessel_or_unit?: string;
+    initial_password?: string;
+    status?: "ACTIVE" | "INACTIVE" | "PENDING_ENROLLMENT";
   }): Promise<RecipientCreateResponse> {
     return request<RecipientCreateResponse>("/admin/recipients", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+  updateRecipient(
+    recipientId: string,
+    payload: {
+      full_name?: string;
+      email?: string | null;
+      phone?: string | null;
+      department?: string | null;
+      designation?: string | null;
+    }
+  ): Promise<RecipientSummary> {
+    return request<RecipientSummary>(`/admin/recipients/${encodeURIComponent(recipientId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+  resetRecipientPassword(recipientId: string, new_password: string): Promise<RecipientSummary> {
+    return request<RecipientSummary>(
+      `/admin/recipients/${encodeURIComponent(recipientId)}/reset-password`,
+      {
+        method: "POST",
+        body: JSON.stringify({ new_password }),
+      }
+    );
   },
   getRecipientDetail(recipientId: string): Promise<RecipientDetail> {
     return request<RecipientDetail>(`/admin/recipients/${encodeURIComponent(recipientId)}`);
@@ -165,12 +441,21 @@ export const adminApi = {
       { method: "POST" }
     );
   },
-  encryptAndDistribute(documentId: string, recipientIds: string[]): Promise<DocumentDetail> {
+  encryptAndDistribute(
+    documentId: string,
+    recipientIds: string[],
+    keyIds?: Record<string, string>,
+    keySelections?: Record<string, { key_id: string; key_version?: number; key_fingerprint?: string }>
+  ): Promise<DocumentDetail> {
     return request<DocumentDetail>(
       `/admin/documents/${encodeURIComponent(documentId)}/encrypt`,
       {
         method: "POST",
-        body: JSON.stringify({ recipient_ids: recipientIds }),
+        body: JSON.stringify({
+          recipient_ids: recipientIds,
+          ...(keyIds ? { key_ids: keyIds } : {}),
+          ...(keySelections ? { key_selections: keySelections } : {}),
+        }),
       }
     );
   },
@@ -255,6 +540,9 @@ export const recipientApi = {
       }),
     });
   },
+  getKeyHistory(): Promise<RecipientKeyHistoryItem[]> {
+    return request<RecipientKeyHistoryItem[]>("/recipient/keys/history");
+  },
   listDocuments(): Promise<RecipientDocumentSummary[]> {
     return request<RecipientDocumentSummary[]>("/recipient/documents");
   },
@@ -262,6 +550,22 @@ export const recipientApi = {
     return request<EncryptedDocumentPackage>(
       `/recipient/documents/${encodeURIComponent(documentId)}/package`
     );
+  },
+  getEncryptedViewer(documentId: string): Promise<RecipientEncryptedViewer> {
+    return request<RecipientEncryptedViewer>(
+      `/recipient/documents/${encodeURIComponent(documentId)}/encrypted-viewer`
+    );
+  },
+  async downloadEncryptedArtifact(documentId: string): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(
+      `${API_BASE}/recipient/documents/${encodeURIComponent(documentId)}/encrypted-download`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) {
+      throw new ApiError("Failed to download encrypted document artifact.", res.status);
+    }
+    return res.blob();
   },
   submitReceipt(payload: DecryptionReceiptCreate): Promise<DecryptionReceiptOut> {
     return request<DecryptionReceiptOut>("/recipient/receipts", {
@@ -283,5 +587,42 @@ export const recipientApi = {
   },
   getActivity(): Promise<RecipientActivityResponse> {
     return request<RecipientActivityResponse>("/recipient/activity");
+  },
+  recordDecryptionAttempt(payload: {
+    document_id: string;
+    distribution_id?: string | null;
+    key_id?: string | null;
+    key_version?: number | null;
+    event_type:
+      | "DOCUMENT_DECRYPTION_SUCCESS"
+      | "DOCUMENT_DECRYPTION_FAILED"
+      | "WRONG_KEY_REJECTED"
+      | "CIPHERTEXT_INTEGRITY_FAILED"
+      | "AUTHENTICATION_TAG_FAILED";
+    result: "SUCCESS" | "FAILED";
+    failure_category?: string | null;
+    ciphertext_integrity_verified: boolean;
+    authentication_verified: boolean;
+    detail?: string | null;
+  }): Promise<ActivityLogEntry> {
+    return request<ActivityLogEntry>("/recipient/decryption-attempts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  getDashboardStats(): Promise<RecipientDashboardStats> {
+    return request<RecipientDashboardStats>("/recipient/dashboard/stats");
+  },
+};
+
+export const superAdminApi = {
+  getOverview(): Promise<SuperAdminOverview> {
+    return request<SuperAdminOverview>("/super-admin/overview");
+  },
+  listOrganizations(): Promise<SuperAdminOrganization[]> {
+    return request<SuperAdminOrganization[]>("/super-admin/organizations");
+  },
+  listLoginHistory(limit = 100): Promise<AdminLoginHistoryEntry[]> {
+    return request<AdminLoginHistoryEntry[]>(`/super-admin/login-history?limit=${limit}`);
   },
 };

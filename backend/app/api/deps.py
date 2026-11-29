@@ -77,11 +77,21 @@ def get_auth_context(
 
 
 def require_admin(auth: AuthContext = Depends(get_auth_context)) -> User:
-    """Enforce Main Officer (ADMIN) role on protected endpoints."""
+    """Enforce Organization Admin (ADMIN) role on protected endpoints."""
     if auth.user.role != "ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Main Officer (ADMIN) privileges required.",
+            detail="Organization Admin (ADMIN) privileges required.",
+        )
+    return auth.user
+
+
+def require_super_admin(auth: AuthContext = Depends(get_auth_context)) -> User:
+    """Enforce Platform Super Admin (SUPER_ADMIN) role on protected endpoints."""
+    if auth.user.role != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin privileges required.",
         )
     return auth.user
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi, ApiError } from "../../services/api";
 import type {
+  AdminKeyManagementItem,
   DocumentDetail,
   DocumentVerificationResult,
   ManifestVerifyResult,
@@ -15,7 +16,12 @@ interface Props {
 export function DocumentDetailPage({ documentId, onBack }: Props) {
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
   const [recipients, setRecipients] = useState<RecipientSummary[]>([]);
+  const [allKeysByRecipient, setAllKeysByRecipient] = useState<
+    Record<string, AdminKeyManagementItem[]>
+  >({});
   const [selectedRecipientIds, setSelectedRecipientIds] = useState<string[]>([]);
+  const [selectedKeyIds, setSelectedKeyIds] = useState<Record<string, string>>({});
+  const [confirmingDistribute, setConfirmingDistribute] = useState(false);
   const [verifyResult, setVerifyResult] = useState<DocumentVerificationResult | null>(null);
   const [manifestVerifyResult, setManifestVerifyResult] = useState<ManifestVerifyResult | null>(
     null
@@ -28,13 +34,30 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
   const loadDetail = useCallback(async () => {
     setError(null);
     try {
-      const [docDetail, recs] = await Promise.all([
+      const [docDetail, recs, keys] = await Promise.all([
         adminApi.getDocumentDetail(documentId),
         adminApi.listRecipients(),
+        adminApi.listRecipientKeys(),
       ]);
       setDetail(docDetail);
       setRecipients(recs);
-      if (docDetail.document.assigned_recipient_id && selectedRecipientIds.length === 0) {
+      const groupedKeys: Record<string, AdminKeyManagementItem[]> = {};
+      for (const k of keys) {
+        if (!groupedKeys[k.recipient_id]) groupedKeys[k.recipient_id] = [];
+        groupedKeys[k.recipient_id].push(k);
+      }
+      for (const rid of Object.keys(groupedKeys)) {
+        groupedKeys[rid].sort((a, b) => b.key_version - a.key_version);
+      }
+      setAllKeysByRecipient(groupedKeys);
+
+      if (
+        docDetail.document.assigned_recipient_id &&
+        selectedRecipientIds.length === 0 &&
+        (groupedKeys[docDetail.document.assigned_recipient_id] || []).some(
+          (k) => k.is_active && k.key_status === "ACTIVE" && k.verification_status === "VERIFIED"
+        )
+      ) {
         setSelectedRecipientIds([docDetail.document.assigned_recipient_id]);
       }
     } catch (err) {
@@ -84,10 +107,34 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
       setError("Select at least one active recipient for key protection.");
       return;
     }
+    const missingKeys = selectedRecipientIds.filter((rid) => !selectedKeyIds[rid]);
+    if (missingKeys.length > 0) {
+      setError("Select an explicit ACTIVE & VERIFIED key version for every selected recipient.");
+      return;
+    }
+    const keySelections: Record<
+      string,
+      { key_id: string; key_version?: number; key_fingerprint?: string }
+    > = {};
+    for (const rid of selectedRecipientIds) {
+      const kid = selectedKeyIds[rid];
+      const kObj = (allKeysByRecipient[rid] || []).find((item) => item.id === kid);
+      keySelections[rid] = {
+        key_id: kid,
+        key_version: kObj?.key_version,
+        key_fingerprint: kObj?.key_fingerprint,
+      };
+    }
+
     setEncrypting(true);
     setError(null);
     try {
-      const updated = await adminApi.encryptAndDistribute(documentId, selectedRecipientIds);
+      const updated = await adminApi.encryptAndDistribute(
+        documentId,
+        selectedRecipientIds,
+        selectedKeyIds,
+        keySelections
+      );
       setDetail(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Encryption & distribution failed.");
@@ -109,6 +156,11 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
 
   const doc = detail.document;
   const activeRecipients = recipients.filter((r) => r.status === "ACTIVE");
+  const isEligibleKey = (k: AdminKeyManagementItem) =>
+    k.is_active && k.key_status === "ACTIVE" && k.verification_status === "VERIFIED";
+  const eligibleRecipients = activeRecipients.filter((r) =>
+    (allKeysByRecipient[r.id] || []).some(isEligibleKey)
+  );
 
   return (
     <div className="dashboard-grid">
@@ -251,39 +303,238 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
                 </li>
               ))}
             </ul>
+            {(detail.distributions ?? []).length > 0 && (
+              <div className="stack" style={{ marginTop: "1rem" }}>
+                <h4>Per-Recipient Distribution Summary</h4>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Recipient</th>
+                        <th>Key Version</th>
+                        <th>Watermark ID</th>
+                        <th>Derivative SHA-256</th>
+                        <th>Encrypted SHA-256</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(detail.distributions ?? []).map((dist) => (
+                        <tr key={dist.id}>
+                          <td>
+                            <div>{dist.recipient_name}</div>
+                            <div className="mono small">{dist.recipient_code}</div>
+                          </td>
+                          <td>v{dist.key_version}</td>
+                          <td className="mono small">{dist.watermark_id || "N/A"}</td>
+                          <td className="mono small">
+                            {dist.derivative_sha256 ? `${dist.derivative_sha256.slice(0, 14)}...` : "N/A"}
+                          </td>
+                          <td className="mono small">
+                            {dist.encrypted_sha256 ? `${dist.encrypted_sha256.slice(0, 14)}...` : "N/A"}
+                          </td>
+                          <td>
+                            <span
+                              className={`badge ${
+                                dist.distribution_status === "DISTRIBUTED" ? "active" : "revoked"
+                              }`}
+                            >
+                              {dist.distribution_status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="stack">
-            <p className="muted">
-              Select active recipients. Each recipient receives an X25519 + HKDF-SHA256 +
-              AES-256-GCM wrapped DEK envelope, and server plaintext is securely removed.
-            </p>
+            <div className="section-header">
+              <p className="muted">
+                Select one or more recipients with ACTIVE &amp; VERIFIED public keys. Each recipient
+                receives a unique forensic watermark, derivative copy, and independent AES-256-GCM
+                + X25519 key envelope.
+              </p>
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  className="btn small secondary"
+                  disabled={eligibleRecipients.length === 0}
+                  onClick={() => setSelectedRecipientIds(eligibleRecipients.map((r) => r.id))}
+                >
+                  Select All Eligible ({eligibleRecipients.length})
+                </button>
+                <button
+                  type="button"
+                  className="btn small secondary"
+                  disabled={selectedRecipientIds.length === 0}
+                  onClick={() => setSelectedRecipientIds([])}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
             {activeRecipients.length === 0 ? (
-              <p className="muted">No active enrolled recipients available.</p>
+              <p className="muted">No active recipients available in this organization.</p>
             ) : (
-              <div className="stack">
-                {activeRecipients.map((r) => (
-                  <label key={r.id} className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={selectedRecipientIds.includes(r.id)}
-                      onChange={() => toggleRecipient(r.id)}
-                    />
-                    <span>
-                      {r.full_name} ({r.recipient_code})
-                    </span>
-                  </label>
-                ))}
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Select</th>
+                      <th>Recipient &amp; Organization</th>
+                      <th>Independent Key Version Selection</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeRecipients.map((r) => {
+                      const recKeys = allKeysByRecipient[r.id] || [];
+                      const eligibleRecKeys = recKeys.filter(isEligibleKey);
+                      const chosenKeyId = selectedKeyIds[r.id] || "";
+                      const chosenKey = recKeys.find((k) => k.id === chosenKeyId) || null;
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={selectedRecipientIds.includes(r.id)}
+                              disabled={eligibleRecKeys.length === 0}
+                              onChange={() => toggleRecipient(r.id)}
+                              aria-label={`Select ${r.full_name}`}
+                            />
+                          </td>
+                          <td>
+                            <div>
+                              <strong>{r.full_name}</strong>
+                            </div>
+                            <div className="mono small">{r.recipient_code}</div>
+                            <div className="muted small">
+                              {r.department || r.vessel_or_unit || "Organization Member"}
+                            </div>
+                          </td>
+                          <td>
+                            {eligibleRecKeys.length === 0 ? (
+                              <div className="alert error small">
+                                Warning: No ACTIVE &amp; VERIFIED key available for this recipient.
+                              </div>
+                            ) : (
+                              <div className="stack">
+                                <select
+                                  value={chosenKeyId}
+                                  onChange={(e) =>
+                                    setSelectedKeyIds((prev) => ({
+                                      ...prev,
+                                      [r.id]: e.target.value,
+                                    }))
+                                  }
+                                  aria-label={`Select key version for ${r.full_name}`}
+                                >
+                                  <option value="">-- Select Eligible Key Version --</option>
+                                  {recKeys.map((k) => {
+                                    const ok = isEligibleKey(k);
+                                    return (
+                                      <option key={k.id} value={k.id} disabled={!ok}>
+                                        {k.key_code} — v{k.key_version} —{" "}
+                                        {k.key_fingerprint.slice(0, 12)}... (
+                                        {ok
+                                          ? "ACTIVE / VERIFIED"
+                                          : `${k.key_status} / ${k.verification_status} — ineligible`}
+                                        )
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                                {chosenKey && (
+                                  <div className="muted small">
+                                    <strong>{chosenKey.key_code}</strong> (v{chosenKey.key_version})
+                                    · Org: {chosenKey.organization_name} · Status:{" "}
+                                    {chosenKey.key_status}/{chosenKey.verification_status} ·
+                                    Registered: {new Date(chosenKey.created_at).toLocaleDateString()}
+                                    <div className="mono">FP: {chosenKey.key_fingerprint}</div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => void handleEncryptAndDistribute()}
-              disabled={encrypting || activeRecipients.length === 0}
-            >
-              {encrypting ? "Encrypting & Wrapping DEKs..." : "Encrypt & Distribute Document"}
-            </button>
+
+            {!confirmingDistribute ? (
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  const missing = selectedRecipientIds.filter((rid) => !selectedKeyIds[rid]);
+                  if (missing.length > 0) {
+                    setError(
+                      "Select an explicit ACTIVE & VERIFIED key version for every checked recipient."
+                    );
+                    return;
+                  }
+                  setError(null);
+                  setConfirmingDistribute(true);
+                }}
+                disabled={encrypting || selectedRecipientIds.length === 0}
+              >
+                Review &amp; Confirm Distribution ({selectedRecipientIds.length} selected)
+              </button>
+            ) : (
+              <div className="alert info stack">
+                <strong>Confirm Multi-Recipient Encryption &amp; Distribution</strong>
+                <p className="small">
+                  The system will generate unique watermarks and independently encrypt{" "}
+                  <strong>{selectedRecipientIds.length}</strong> recipient copy(ies) using the exact
+                  selected keys:
+                </p>
+                <ul>
+                  {selectedRecipientIds.map((rid) => {
+                    const r = activeRecipients.find((item) => item.id === rid);
+                    const k = (allKeysByRecipient[rid] || []).find(
+                      (item) => item.id === selectedKeyIds[rid]
+                    );
+                    return (
+                      <li key={rid}>
+                        <strong>{r?.full_name}</strong> ({r?.recipient_code}) — Key{" "}
+                        <span className="mono">{k?.key_code}</span> (v{k?.key_version}) — FP:{" "}
+                        <span className="mono small">{k?.key_fingerprint}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => {
+                      setConfirmingDistribute(false);
+                      void handleEncryptAndDistribute();
+                    }}
+                    disabled={encrypting}
+                  >
+                    {encrypting
+                      ? "Watermarking & Encrypting..."
+                      : "Confirm & Encrypt & Distribute"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    onClick={() => setConfirmingDistribute(false)}
+                    disabled={encrypting}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

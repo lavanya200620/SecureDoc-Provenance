@@ -27,18 +27,20 @@ async def admin_start_leak_investigation(
 @router.get("", response_model=list[LeakInvestigationOut])
 def admin_list_investigations(
     limit: int = Query(default=50, ge=1, le=200),
-    _admin_user: User = Depends(require_admin),
+    admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> list[LeakInvestigationOut]:
-    """List past leak investigations."""
-    return list_investigations(db, limit=limit)
+    """List past leak investigations for this organization."""
+    return list_investigations(db, limit=limit, organization_id=admin_user.organization_id)
 
 
 @router.get("/{investigation_id}/export", response_model=InvestigationReportOut)
 def admin_export_investigation_report(
     investigation_id: str,
-    _admin_user: User = Depends(require_admin),
+    admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> InvestigationReportOut:
     """Export a structured forensic leak investigation report."""
-    return export_investigation_report(db, investigation_id=investigation_id)
+    return export_investigation_report(
+        db, investigation_id=investigation_id, organization_id=admin_user.organization_id
+    )

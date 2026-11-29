@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ProfileSettingsSection } from "../../components/ProfileSettingsSection";
 import {
   DecryptionFailure,
   decryptDocumentPackageLocally,
@@ -21,25 +22,38 @@ import type {
   AuthenticatedUser,
   EncryptedDocumentPackage,
   RecipientActivityResponse,
+  RecipientDashboardStats,
   RecipientDocumentSummary,
+  RecipientEncryptedViewer,
+  RecipientKeyHistoryItem,
   RecipientProfile,
 } from "../../types/domain";
 
 interface Props {
   user: AuthenticatedUser;
+  onUserUpdated?: (updated: AuthenticatedUser) => void;
 }
 
-type RecipientSectionId = "documents" | "profile" | "offline" | "activity";
+type RecipientSectionId =
+  | "overview"
+  | "documents"
+  | "download"
+  | "verification"
+  | "keys"
+  | "activity"
+  | "decryption"
+  | "offline"
+  | "profile";
 
 interface DecryptionFeedback {
   documentId: string;
   status: "SUCCESS" | "ERROR";
   message: string;
-  derivativeSha256?: string;
-  originalSha256?: string | null;
-  watermarkStatus?: string;
+  verifiedSha256?: string;
   downloadUrl?: string;
   filename?: string;
+  mimeType?: string;
+  textPreview?: string;
 }
 
 function formatBytes(bytes: number): string {
@@ -48,14 +62,126 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function RecipientDashboardPage({ user }: Props) {
+function formatRecipientDecryptError(err: unknown): string {
+  if (err instanceof DecryptionFailure) {
+    if (err.code === "HASH_MISMATCH") {
+      return "Ciphertext or decrypted plaintext SHA-256 integrity verification failed.";
+    }
+    if (err.code === "CIPHERTEXT_AUTH_FAILED") {
+      return "AES-256-GCM ciphertext authentication tag verification failed (tampered ciphertext or AAD).";
+    }
+    if (err.code === "ENVELOPE_AUTH_FAILED") {
+      return "Key envelope authentication failed: the local private key does not match this document's encryption key or the envelope AAD was altered.";
+    }
+    return err.message;
+  }
+  if (err instanceof ApiError) {
+    if (err.status === 404) return "Document or encrypted package unavailable.";
+    if (err.status === 403) return "Unauthorized recipient or compromised/revoked key envelope.";
+    return err.message;
+  }
+  return err instanceof Error ? err.message : "Decryption failed.";
+}
+
+const ACTIVITY_LABELS: Record<string, { title: string; description: string }> = {
+  RECIPIENT_LOGIN_SUCCESS: {
+    title: "Recipient Login Successful",
+    description: "Authenticated into ProvenanceGuard recipient workspace.",
+  },
+  USER_LOGOUT: {
+    title: "Session Logged Out",
+    description: "Ended authenticated session.",
+  },
+  RECIPIENT_PUBLIC_KEY_REGISTERED: {
+    title: "Public Key Registered",
+    description: "Submitted new X25519 + Ed25519 public key pair for Admin verification.",
+  },
+  RECIPIENT_KEY_VERIFIED: {
+    title: "Public Key Verified",
+    description: "Organization Admin verified and activated the public key.",
+  },
+  RECIPIENT_KEY_REJECTED: {
+    title: "Public Key Rejected",
+    description: "Organization Admin rejected the public key registration.",
+  },
+  RECIPIENT_KEY_RETIRED: {
+    title: "Key Retired (Rotation)",
+    description: "Key was retired during planned key rotation; historical mappings preserved.",
+  },
+  RECIPIENT_KEY_REVOKED: {
+    title: "Key Revoked",
+    description: "Key was permanently revoked by Organization Admin.",
+  },
+  RECIPIENT_KEY_COMPROMISED: {
+    title: "Key Compromise Security Incident",
+    description: "Key was marked compromised and its active envelopes were deactivated.",
+  },
+  DOCUMENT_PACKAGE_FETCHED: {
+    title: "Encrypted Package Retrieved",
+    description: "Downloaded encrypted document package and key envelope for local verification.",
+  },
+  SYNC_BATCH_COMPLETED: {
+    title: "Offline Receipts Synchronized",
+    description: "Synchronized queued offline decryption receipts with the server.",
+  },
+  DECRYPTION_RECEIPT_VERIFIED: {
+    title: "Decryption Receipt Verified",
+    description: "Server verified Ed25519-signed decryption receipt.",
+  },
+  DOCUMENT_DECRYPTION_SUCCESS: {
+    title: "Document Decrypted Successfully",
+    description: "Client-side X25519 + AES-256-GCM decryption and integrity checks passed.",
+  },
+  DOCUMENT_DECRYPTION_FAILED: {
+    title: "Document Decryption Failed",
+    description: "Client-side decryption failed.",
+  },
+  WRONG_KEY_REJECTED: {
+    title: "Wrong Key Rejected",
+    description: "Required historical private key was missing or failed envelope authentication.",
+  },
+  CIPHERTEXT_INTEGRITY_FAILED: {
+    title: "Ciphertext Integrity Check Failed",
+    description: "SHA-256 integrity check failed on encrypted or decrypted payload.",
+  },
+  AUTHENTICATION_TAG_FAILED: {
+    title: "AES-GCM Authentication Tag Failed",
+    description: "Ciphertext or AAD authentication tag verification failed.",
+  },
+};
+
+function describeActivityEvent(action: string, details: Record<string, unknown>) {
+  const meta = ACTIVITY_LABELS[action] || {
+    title: action.replace(/_/g, " "),
+    description: "Recorded security audit event.",
+  };
+  const docRef =
+    (details.document_code as string | undefined) ||
+    (details.document_id as string | undefined) ||
+    null;
+  const keyRef =
+    (details.key_code as string | undefined) ||
+    (details.key_id as string | undefined) ||
+    null;
+  const keyVer = details.key_version ? `v${String(details.key_version)}` : null;
+  const statusVal =
+    (details.result as string | undefined) ||
+    (details.key_status as string | undefined) ||
+    (action.includes("FAILED") || action.includes("REJECTED") || action.includes("COMPROMISED")
+      ? "ALERT"
+      : "RECORDED");
+  return { ...meta, docRef, keyRef, keyVer, statusVal };
+}
+
+export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
   const recCode = (user.recipient_code || user.id).toUpperCase();
   const deviceIdentifier = getOrCreateDeviceIdentifier();
 
-  const [activeSection, setActiveSection] = useState<RecipientSectionId>("documents");
+  const [activeSection, setActiveSection] = useState<RecipientSectionId>("overview");
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [profile, setProfile] = useState<RecipientProfile | null>(null);
   const [documents, setDocuments] = useState<RecipientDocumentSummary[]>([]);
+  const [stats, setStats] = useState<RecipientDashboardStats | null>(null);
   const [serverActivity, setServerActivity] = useState<RecipientActivityResponse | null>(null);
   const [cachedPackages, setCachedPackages] = useState<CachedEncryptedPackageRecord[]>([]);
   const [receiptQueue, setReceiptQueue] = useState<DurableOfflineReceiptRecord[]>([]);
@@ -71,6 +197,15 @@ export function RecipientDashboardPage({ user }: Props) {
   const [syncSummaryMsg, setSyncSummaryMsg] = useState<string | null>(null);
   const [backupPassphrase, setBackupPassphrase] = useState("");
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
+  const [keyHistory, setKeyHistory] = useState<RecipientKeyHistoryItem[]>([]);
+  const [downloadStatusMap, setDownloadStatusMap] = useState<
+    Record<string, { status: "READY" | "VERIFIED" | "FAILED"; message: string }>
+  >({});
+  const [encryptedViewer, setEncryptedViewer] = useState<RecipientEncryptedViewer | null>(null);
+  const [viewerLoading, setViewerLoading] = useState(false);
+  const [viewerError, setViewerError] = useState<string | null>(null);
+  const [viewerPreviewMode, setViewerPreviewMode] = useState<"hex" | "base64">("hex");
+  const [viewerKeyReady, setViewerKeyReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -93,14 +228,18 @@ export function RecipientDashboardPage({ user }: Props) {
   const loadOnlineData = useCallback(async () => {
     setError(null);
     try {
-      const [prof, docs, act] = await Promise.all([
+      const [prof, docs, act, dashStats, history] = await Promise.all([
         recipientApi.getProfile(),
         recipientApi.listDocuments(),
         recipientApi.getActivity(),
+        recipientApi.getDashboardStats(),
+        recipientApi.getKeyHistory(),
       ]);
       setProfile(prof);
       setDocuments(docs);
       setServerActivity(act);
+      setStats(dashStats);
+      setKeyHistory(history);
     } catch (err) {
       if (navigator.onLine) {
         setError(err instanceof ApiError ? err.message : "Offline or server unreachable.");
@@ -127,16 +266,20 @@ export function RecipientDashboardPage({ user }: Props) {
         kp.signingPublicKey,
         kp.encryptionPublicKey
       );
-      await recipientApi.registerPublicKey(
+      const registeredKey = await recipientApi.registerPublicKey(
         kp.signingPublicKey,
         kp.encryptionPublicKey,
         deviceIdentifier,
         popSig
       );
-      await keyVault.savePrivateKeys(recCode, {
-        x25519PrivateKey: kp.encryptionPrivateKey,
-        ed25519PrivateKey: kp.signingPrivateKey,
-      });
+      await keyVault.savePrivateKeys(
+        recCode,
+        {
+          x25519PrivateKey: kp.encryptionPrivateKey,
+          ed25519PrivateKey: kp.signingPrivateKey,
+        },
+        [registeredKey.id, registeredKey.key_fingerprint]
+      );
       await loadLocalState();
       await loadOnlineData();
     } catch (err) {
@@ -154,6 +297,104 @@ export function RecipientDashboardPage({ user }: Props) {
     });
     setKeyInput("");
     await loadLocalState();
+  }
+
+  async function handleOpenEncryptedViewer(documentId: string) {
+    setViewerLoading(true);
+    setViewerError(null);
+    setEncryptedViewer(null);
+    setViewerKeyReady(false);
+    try {
+      const data = await recipientApi.getEncryptedViewer(documentId);
+      setEncryptedViewer(data);
+      const localKey = await keyVault.loadPrivateKeysForExactKey(recCode, [
+        data.key_id,
+        data.recipient_key_fingerprint,
+      ]);
+      setViewerKeyReady(Boolean(localKey?.x25519PrivateKey));
+    } catch (err) {
+      setViewerError(
+        err instanceof ApiError ? err.message : "Failed to load encrypted document artifact."
+      );
+    } finally {
+      setViewerLoading(false);
+    }
+  }
+
+  async function handleDownloadEncryptedArtifact(documentId: string, documentCode: string) {
+    setDownloadingDocId(documentId);
+    setError(null);
+    try {
+      const blob = await recipientApi.downloadEncryptedArtifact(documentId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${documentCode}-${recCode}.enc`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to download encrypted document artifact."
+      );
+    } finally {
+      setDownloadingDocId(null);
+    }
+  }
+
+  async function handleVerifyPackageAuthenticity(doc: RecipientDocumentSummary) {
+    setDownloadingDocId(doc.id);
+    setError(null);
+    try {
+      const cached = await offlineStore.getCachedPackage(recCode, doc.id);
+      const pkg = cached ? cached.packageData : await recipientApi.getDocumentPackage(doc.id);
+      if (!cached) {
+        await offlineStore.cacheEncryptedPackage(recCode, pkg);
+        await loadLocalState();
+      }
+      // Verify encrypted ciphertext SHA-256 against package's expected encrypted_sha256_hash
+      const bin = atob(pkg.ciphertext_b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const digestBuf = await window.crypto.subtle.digest("SHA-256", bytes.buffer);
+      const actualEncSha = Array.from(new Uint8Array(digestBuf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      const encMatch =
+        !pkg.encrypted_sha256_hash || actualEncSha === pkg.encrypted_sha256_hash;
+      const envMatch =
+        pkg.envelope.document_id === pkg.document_id &&
+        pkg.envelope.recipient_id === user.id;
+
+      if (encMatch && envMatch) {
+        setDownloadStatusMap((prev) => ({
+          ...prev,
+          [doc.id]: {
+            status: "VERIFIED",
+            message: `Package authentic. Encrypted SHA-256 verified (${actualEncSha.slice(0, 16)}...) for Key ${pkg.envelope.key_code || "v" + (pkg.envelope.key_version ?? 1)}.`,
+          },
+        }));
+      } else {
+        setDownloadStatusMap((prev) => ({
+          ...prev,
+          [doc.id]: {
+            status: "FAILED",
+            message: "Encrypted package integrity or recipient envelope binding mismatch.",
+          },
+        }));
+      }
+    } catch (err) {
+      setDownloadStatusMap((prev) => ({
+        ...prev,
+        [doc.id]: {
+          status: "FAILED",
+          message: formatRecipientDecryptError(err),
+        },
+      }));
+    } finally {
+      setDownloadingDocId(null);
+    }
   }
 
   async function handleDownloadForOffline(doc: RecipientDocumentSummary) {
@@ -245,14 +486,76 @@ export function RecipientDashboardPage({ user }: Props) {
   }
 
   async function decryptPackageCore(pkg: EncryptedDocumentPackage) {
-    const bundle = await keyVault.loadPrivateKeys(recCode);
+    const keyRefs = [pkg.envelope.key_id, pkg.envelope.recipient_key_fingerprint];
+    const bundle = await keyVault.loadPrivateKeysForExactKey(recCode, keyRefs);
     if (!bundle?.x25519PrivateKey) {
-      throw new Error(
-        "Protected local private key not found on this device. Provision keys while online first."
-      );
+      const keyLabel = pkg.envelope.key_code
+        ? `${pkg.envelope.key_code} (v${pkg.envelope.key_version ?? "?"})`
+        : pkg.envelope.recipient_key_fingerprint.slice(0, 12);
+      const missingMsg = `Required private key ${keyLabel} is not available on this device. Historical documents encrypted with that key version cannot be decrypted without its matching private key.`;
+      if (isOnline) {
+        await recipientApi
+          .recordDecryptionAttempt({
+            document_id: pkg.document_id,
+            distribution_id: pkg.envelope.distribution_id ?? null,
+            key_id: pkg.envelope.key_id ?? null,
+            key_version: pkg.envelope.key_version ?? null,
+            event_type: "WRONG_KEY_REJECTED",
+            result: "FAILED",
+            failure_category: "MISSING_HISTORICAL_PRIVATE_KEY",
+            ciphertext_integrity_verified: false,
+            authentication_verified: false,
+            detail: missingMsg,
+          })
+          .catch(() => undefined);
+        await loadOnlineData();
+      }
+      throw new Error(missingMsg);
     }
 
-    const result = await decryptDocumentPackageLocally(pkg, bundle.x25519PrivateKey);
+    let result;
+    try {
+      result = await decryptDocumentPackageLocally(pkg, bundle.x25519PrivateKey);
+    } catch (err) {
+      if (isOnline) {
+        let eventType:
+          | "DOCUMENT_DECRYPTION_FAILED"
+          | "WRONG_KEY_REJECTED"
+          | "CIPHERTEXT_INTEGRITY_FAILED"
+          | "AUTHENTICATION_TAG_FAILED" = "DOCUMENT_DECRYPTION_FAILED";
+        let failureCat = "DECRYPTION_ERROR";
+        let ctOk = false;
+        if (err instanceof DecryptionFailure) {
+          if (err.code === "ENVELOPE_AUTH_FAILED") {
+            eventType = "WRONG_KEY_REJECTED";
+            failureCat = "ENVELOPE_AUTH_FAILED";
+          } else if (err.code === "CIPHERTEXT_AUTH_FAILED") {
+            eventType = "AUTHENTICATION_TAG_FAILED";
+            failureCat = "CIPHERTEXT_AUTH_FAILED";
+          } else if (err.code === "HASH_MISMATCH") {
+            eventType = "CIPHERTEXT_INTEGRITY_FAILED";
+            failureCat = "HASH_MISMATCH";
+          }
+        }
+        await recipientApi
+          .recordDecryptionAttempt({
+            document_id: pkg.document_id,
+            distribution_id: pkg.envelope.distribution_id ?? null,
+            key_id: pkg.envelope.key_id ?? null,
+            key_version: pkg.envelope.key_version ?? null,
+            event_type: eventType,
+            result: "FAILED",
+            failure_category: failureCat,
+            ciphertext_integrity_verified: ctOk,
+            authentication_verified: false,
+            detail: formatRecipientDecryptError(err),
+          })
+          .catch(() => undefined);
+        await loadOnlineData();
+      }
+      throw err;
+    }
+
     const copy = new Uint8Array(result.plaintext.byteLength);
     copy.set(result.plaintext);
     const blob = new Blob([copy.buffer], { type: pkg.mime_type });
@@ -302,16 +605,38 @@ export function RecipientDashboardPage({ user }: Props) {
       }
     }
 
+    if (isOnline) {
+      await recipientApi
+        .recordDecryptionAttempt({
+          document_id: pkg.document_id,
+          distribution_id: pkg.envelope.distribution_id ?? null,
+          key_id: pkg.envelope.key_id ?? null,
+          key_version: pkg.envelope.key_version ?? null,
+          event_type: "DOCUMENT_DECRYPTION_SUCCESS",
+          result: "SUCCESS",
+          ciphertext_integrity_verified: true,
+          authentication_verified: true,
+          detail: `Verified SHA-256 ${result.actualSha256}`,
+        })
+        .catch(() => undefined);
+      await loadOnlineData();
+    }
+
+    const textPreview =
+      pkg.mime_type.startsWith("text/") || pkg.file_extension.toLowerCase() === "txt"
+        ? new TextDecoder().decode(result.plaintext.slice(0, 8192))
+        : undefined;
+
     await loadLocalState();
     setDecryptFeedback({
       documentId: pkg.document_id,
       status: "SUCCESS",
-      message: `Decrypted & verified locally.${receiptNote}`,
-      derivativeSha256: result.actualSha256,
-      originalSha256: pkg.original_sha256_hash ?? pkg.sha256_hash,
-      watermarkStatus: pkg.watermark_status ?? "UNAVAILABLE",
+      message: `Decryption successful.${receiptNote}`,
+      verifiedSha256: result.actualSha256,
       downloadUrl: url,
       filename: pkg.original_filename,
+      mimeType: pkg.mime_type,
+      textPreview,
     });
   }
 
@@ -324,10 +649,7 @@ export function RecipientDashboardPage({ user }: Props) {
       setDecryptFeedback({
         documentId: record.documentId,
         status: "ERROR",
-        message:
-          err instanceof DecryptionFailure || err instanceof ApiError || err instanceof Error
-            ? err.message
-            : "Offline decryption failed.",
+        message: formatRecipientDecryptError(err),
       });
     } finally {
       setBusyDocId(null);
@@ -345,10 +667,7 @@ export function RecipientDashboardPage({ user }: Props) {
       setDecryptFeedback({
         documentId: doc.id,
         status: "ERROR",
-        message:
-          err instanceof DecryptionFailure || err instanceof ApiError || err instanceof Error
-            ? err.message
-            : "Decryption failed.",
+        message: formatRecipientDecryptError(err),
       });
     } finally {
       setBusyDocId(null);
@@ -376,17 +695,52 @@ export function RecipientDashboardPage({ user }: Props) {
         <nav className="sidebar-nav">
           <button
             type="button"
-            className={`nav-btn ${activeSection === "documents" ? "active" : ""}`}
-            onClick={() => setActiveSection("documents")}
+            className={`nav-btn ${activeSection === "overview" ? "active" : ""}`}
+            onClick={() => setActiveSection("overview")}
           >
-            Assigned Documents &amp; Watermarks
+            Dashboard Overview
           </button>
           <button
             type="button"
-            className={`nav-btn ${activeSection === "profile" ? "active" : ""}`}
-            onClick={() => setActiveSection("profile")}
+            className={`nav-btn ${activeSection === "documents" ? "active" : ""}`}
+            onClick={() => setActiveSection("documents")}
           >
-            Recipient Profile &amp; Account
+            My Assigned Documents
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ${activeSection === "download" ? "active" : ""}`}
+            onClick={() => setActiveSection("download")}
+          >
+            Secure Download
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ${activeSection === "verification" ? "active" : ""}`}
+            onClick={() => setActiveSection("verification")}
+          >
+            Document Verification
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ${activeSection === "keys" ? "active" : ""}`}
+            onClick={() => setActiveSection("keys")}
+          >
+            My Public–Private Key
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ${activeSection === "activity" ? "active" : ""}`}
+            onClick={() => setActiveSection("activity")}
+          >
+            My Activity History
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ${activeSection === "decryption" ? "active" : ""}`}
+            onClick={() => setActiveSection("decryption")}
+          >
+            My Decryption History
           </button>
           <button
             type="button"
@@ -395,15 +749,16 @@ export function RecipientDashboardPage({ user }: Props) {
           >
             Offline Vault &amp; Backups
           </button>
+        </nav>
+        <div className="sidebar-footer" style={{ marginTop: "auto" }}>
           <button
             type="button"
-            className={`nav-btn ${activeSection === "activity" ? "active" : ""}`}
-            onClick={() => setActiveSection("activity")}
+            className={`nav-btn ${activeSection === "profile" ? "active" : ""}`}
+            onClick={() => setActiveSection("profile")}
+            style={{ width: "100%", marginBottom: "0.5rem" }}
           >
-            Activity &amp; Decryption History
+            Profile &amp; Settings
           </button>
-        </nav>
-        <div className="sidebar-footer">
           <div className="muted" style={{ fontSize: "0.8rem" }}>
             Last Sync: {lastSyncTime ? new Date(lastSyncTime).toLocaleString() : "Never"}
           </div>
@@ -426,19 +781,66 @@ export function RecipientDashboardPage({ user }: Props) {
               className={`alert ${decryptFeedback.status === "SUCCESS" ? "success" : "error"}`}
               style={{ marginBottom: 0 }}
             >
-              <div>
+              <div className="inline-actions" style={{ marginBottom: "0.5rem" }}>
+                <span
+                  className={`status-tag ${
+                    decryptFeedback.status === "SUCCESS" ? "verified" : "tampered"
+                  }`}
+                >
+                  {decryptFeedback.status === "SUCCESS"
+                    ? "Successfully Decrypted"
+                    : "Decryption Failed"}
+                </span>
                 <strong>{decryptFeedback.message}</strong>
               </div>
-              {decryptFeedback.derivativeSha256 && (
+              {decryptFeedback.verifiedSha256 && (
                 <div className="mono-break">
-                  Derivative SHA-256: <code>{decryptFeedback.derivativeSha256}</code>
+                  Verified Document SHA-256: <code>{decryptFeedback.verifiedSha256}</code>
                 </div>
               )}
-              {decryptFeedback.originalSha256 && (
-                <div className="mono-break">
-                  Original Document SHA-256: <code>{decryptFeedback.originalSha256}</code>{" "}
-                  (Watermark: {decryptFeedback.watermarkStatus})
-                </div>
+              {decryptFeedback.status === "SUCCESS" &&
+                decryptFeedback.downloadUrl &&
+                decryptFeedback.mimeType === "application/pdf" && (
+                  <div style={{ marginTop: "0.75rem" }}>
+                    <iframe
+                      title={decryptFeedback.filename || "Decrypted PDF Preview"}
+                      src={decryptFeedback.downloadUrl}
+                      style={{
+                        width: "100%",
+                        height: "460px",
+                        border: "1px solid #C9E2F8",
+                        borderRadius: "8px",
+                        background: "#FFFFFF",
+                      }}
+                    />
+                  </div>
+                )}
+              {decryptFeedback.status === "SUCCESS" &&
+                decryptFeedback.downloadUrl &&
+                decryptFeedback.mimeType?.startsWith("image/") && (
+                  <div style={{ marginTop: "0.75rem" }}>
+                    <img
+                      src={decryptFeedback.downloadUrl}
+                      alt={decryptFeedback.filename || "Decrypted preview"}
+                      style={{ maxWidth: "100%", maxHeight: "420px", borderRadius: "8px" }}
+                    />
+                  </div>
+                )}
+              {decryptFeedback.status === "SUCCESS" && decryptFeedback.textPreview !== undefined && (
+                <pre
+                  style={{
+                    marginTop: "0.75rem",
+                    padding: "0.75rem",
+                    background: "#FFFFFF",
+                    border: "1px solid #C9E2F8",
+                    borderRadius: "8px",
+                    maxHeight: "320px",
+                    overflow: "auto",
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {decryptFeedback.textPreview}
+                </pre>
               )}
               {decryptFeedback.downloadUrl && decryptFeedback.filename && (
                 <div style={{ marginTop: "0.5rem" }}>
@@ -455,105 +857,485 @@ export function RecipientDashboardPage({ user }: Props) {
           </section>
         )}
 
+        {activeSection === "overview" && (
+          <div className="dashboard-grid">
+            <section className="card span-full">
+              <h3>Recipient Dashboard Overview</h3>
+              <p className="muted">
+                Welcome, <strong>{user.full_name}</strong> ({recCode}). You only have access to
+                documents assigned to your account within your organization.
+              </p>
+              <div className="kpi-row">
+                <div className="kpi">
+                  <span className="kpi-label">Assigned Documents</span>
+                  <strong className="kpi-value">
+                    {stats ? stats.assigned_documents : documents.length}
+                  </strong>
+                </div>
+                <div className="kpi">
+                  <span className="kpi-label">Verified Encrypted Docs</span>
+                  <strong className="kpi-value">
+                    {stats ? stats.verified_documents : documents.length}
+                  </strong>
+                </div>
+                <div className="kpi">
+                  <span className="kpi-label">Decryption Receipts</span>
+                  <strong className="kpi-value">
+                    {stats ? stats.decryption_receipts : receiptQueue.length}
+                  </strong>
+                </div>
+                <div className="kpi">
+                  <span className="kpi-label">Active Devices</span>
+                  <strong className="kpi-value">{stats ? stats.active_devices : 1}</strong>
+                </div>
+              </div>
+              <div className="inline-actions" style={{ marginTop: "1rem" }}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => setActiveSection("documents")}
+                >
+                  View Assigned Documents
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => setActiveSection("keys")}
+                >
+                  My Public–Private Key
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
         {activeSection === "documents" && (
+          <div className="dashboard-grid">
+            <section className="card span-full">
+              <div className="section-head">
+                <div>
+                  <h3>My Assigned Documents ({documents.length})</h3>
+                  <p className="muted">
+                    Documents assigned and encrypted specifically for your account within your
+                    organization.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn small secondary"
+                  onClick={() => void loadOnlineData()}
+                >
+                  Refresh
+                </button>
+              </div>
+              {documents.length === 0 ? (
+                <p className="muted">No encrypted documents assigned to you yet.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Document ID</th>
+                        <th>Name &amp; File Type</th>
+                        <th>Category</th>
+                        <th>Assigned At</th>
+                        <th>Distribution Status</th>
+                        <th>Encryption</th>
+                        <th>Key Used</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {documents.map((doc) => (
+                        <tr key={doc.id}>
+                          <td>
+                            <code>{doc.document_code}</code>
+                          </td>
+                          <td>
+                            <div>{doc.title}</div>
+                            <span className="muted small">
+                              {doc.original_filename} ({doc.file_extension.toUpperCase()})
+                            </span>
+                          </td>
+                          <td>{doc.category || doc.document_type}</td>
+                          <td>
+                            {doc.distributed_at
+                              ? new Date(doc.distributed_at).toLocaleString()
+                              : doc.encrypted_at
+                              ? new Date(doc.encrypted_at).toLocaleString()
+                              : "—"}
+                          </td>
+                          <td>
+                            <span className="badge active">
+                              {doc.distribution_status || "DISTRIBUTED"}
+                            </span>
+                          </td>
+                          <td>{doc.encryption_algorithm || (doc.is_encrypted ? "AES-256-GCM" : "Pending")}</td>
+                          <td className="mono small">
+                            {doc.key_code
+                              ? `${doc.key_code} (v${doc.key_version ?? 1})`
+                              : doc.key_version
+                              ? `v${doc.key_version}`
+                              : "—"}
+                          </td>
+                          <td className="actions-cell">
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              onClick={() => void handleOpenEncryptedViewer(doc.id)}
+                              disabled={viewerLoading}
+                            >
+                              View Encrypted Document
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              onClick={() =>
+                                void handleDownloadEncryptedArtifact(doc.id, doc.document_code)
+                              }
+                              disabled={downloadingDocId === doc.id}
+                            >
+                              {downloadingDocId === doc.id
+                                ? "Downloading..."
+                                : "Download Encrypted Document"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small primary"
+                              onClick={() => void handleDecryptOnline(doc)}
+                              disabled={busyDocId === doc.id}
+                            >
+                              {busyDocId === doc.id ? "Decrypting..." : "Decrypt & Verify"}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {(viewerLoading || viewerError || encryptedViewer) && (
+              <section className="card span-full stack">
+                <div className="section-head">
+                  <div>
+                    <h3>Recipient Encrypted Document Viewer</h3>
+                    <p className="muted">
+                      Inspects the actual recipient-specific AES-256-GCM ciphertext artifact and
+                      key-envelope metadata prior to decryption. Plaintext is never displayed here.
+                    </p>
+                  </div>
+                  {encryptedViewer && (
+                    <button
+                      type="button"
+                      className="btn small secondary"
+                      onClick={() => setEncryptedViewer(null)}
+                    >
+                      Close Viewer
+                    </button>
+                  )}
+                </div>
+
+                {viewerLoading && <div className="muted">Loading encrypted artifact...</div>}
+                {viewerError && <div className="alert error">{viewerError}</div>}
+
+                {encryptedViewer && (
+                  <div className="stack">
+                    <div className="inline-actions">
+                      <span className="status-tag verified">Encrypted Artifact Available</span>
+                      <span
+                        className={`status-tag ${
+                          encryptedViewer.integrity_verified ? "verified" : "tampered"
+                        }`}
+                      >
+                        {encryptedViewer.integrity_verified
+                          ? "Integrity Verified"
+                          : "Integrity Verification Failed"}
+                      </span>
+                      <span className="status-tag pending_enrollment">
+                        Not Yet Decrypted — Plaintext Hidden
+                      </span>
+                      <span
+                        className={`status-tag ${viewerKeyReady ? "verified" : "tampered"}`}
+                      >
+                        {viewerKeyReady
+                          ? "Ready for Decryption"
+                          : "Matching Historical Key Not in Local Vault"}
+                      </span>
+                    </div>
+
+                    <div className="info-grid">
+                      <div>
+                        <span className="label">Document Name &amp; ID</span>
+                        <div>
+                          <strong>{encryptedViewer.title}</strong> (
+                          <code>{encryptedViewer.document_code}</code>)
+                        </div>
+                      </div>
+                      <div>
+                        <span className="label">Original File Metadata</span>
+                        <div>
+                          {encryptedViewer.original_filename} (
+                          {encryptedViewer.file_extension.toUpperCase()} ·{" "}
+                          {formatBytes(encryptedViewer.original_file_size_bytes)})
+                        </div>
+                      </div>
+                      <div>
+                        <span className="label">Encrypted File Size &amp; Format</span>
+                        <div>
+                          {encryptedViewer.encrypted_file_format} ·{" "}
+                          {encryptedViewer.encrypted_file_size_bytes != null
+                            ? formatBytes(encryptedViewer.encrypted_file_size_bytes)
+                            : "N/A"}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="label">Encryption Algorithm &amp; Timestamp</span>
+                        <div>
+                          {encryptedViewer.encryption_algorithm} ·{" "}
+                          {encryptedViewer.encryption_timestamp
+                            ? new Date(encryptedViewer.encryption_timestamp).toLocaleString()
+                            : "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="label">Encrypted File SHA-256</span>
+                        <div className="mono hash-break">
+                          {encryptedViewer.encrypted_sha256 || "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="label">Encryption Nonce &amp; GCM Auth Tag</span>
+                        <div className="mono hash-break">
+                          Nonce: {encryptedViewer.encryption_nonce || "—"}
+                          <br />
+                          Tag (Hex): {encryptedViewer.gcm_auth_tag_hex || "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="label">Recipient Key ID &amp; Exact Version</span>
+                        <div className="mono">
+                          {encryptedViewer.key_code || encryptedViewer.key_id || "—"} (v
+                          {encryptedViewer.key_version})
+                        </div>
+                        <div className="mono small hash-break">
+                          FP: {encryptedViewer.recipient_key_fingerprint}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="label">Key Envelope (Public Metadata Only)</span>
+                        <div className="small">Algorithm: {encryptedViewer.key_wrap_algorithm}</div>
+                        <div className="mono small hash-break">
+                          AAD: {encryptedViewer.envelope_aad}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="stack">
+                      <div className="section-head">
+                        <h4>
+                          Ciphertext Preview (
+                          {viewerPreviewMode === "hex" ? "Hexadecimal" : "Base64"})
+                        </h4>
+                        <div className="inline-actions">
+                          <button
+                            type="button"
+                            className={`btn small ${
+                              viewerPreviewMode === "hex" ? "primary" : "secondary"
+                            }`}
+                            onClick={() => setViewerPreviewMode("hex")}
+                          >
+                            Hex
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn small ${
+                              viewerPreviewMode === "base64" ? "primary" : "secondary"
+                            }`}
+                            onClick={() => setViewerPreviewMode("base64")}
+                          >
+                            Base64
+                          </button>
+                        </div>
+                      </div>
+                      <pre
+                        className="mono small"
+                        style={{
+                          padding: "0.75rem",
+                          background: "#EAF5FF",
+                          border: "1px solid #C9E2F8",
+                          borderRadius: "8px",
+                          maxHeight: "180px",
+                          overflow: "auto",
+                          wordBreak: "break-all",
+                          whiteSpace: "pre-wrap",
+                        }}
+                      >
+                        {viewerPreviewMode === "hex"
+                          ? encryptedViewer.ciphertext_preview_hex || "Unavailable"
+                          : encryptedViewer.ciphertext_preview_b64 || "Unavailable"}
+                      </pre>
+                    </div>
+
+                    <div className="inline-actions">
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        onClick={() =>
+                          void handleDownloadEncryptedArtifact(
+                            encryptedViewer.document_id,
+                            encryptedViewer.document_code
+                          )
+                        }
+                        disabled={downloadingDocId === encryptedViewer.document_id}
+                      >
+                        Download Encrypted Artifact (.enc)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        onClick={() => void handleOpenEncryptedViewer(encryptedViewer.document_id)}
+                      >
+                        Re-verify Integrity
+                      </button>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        onClick={() => {
+                          const targetDoc = documents.find(
+                            (d) => d.id === encryptedViewer.document_id
+                          );
+                          if (targetDoc) void handleDecryptOnline(targetDoc);
+                        }}
+                        disabled={busyDocId === encryptedViewer.document_id}
+                      >
+                        {busyDocId === encryptedViewer.document_id
+                          ? "Authenticating & Decrypting..."
+                          : "Decrypt & View"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        )}
+
+        {activeSection === "download" && (
           <div className="dashboard-grid">
             <section className="card span-full">
               <div className="kpi-row">
                 <div className="kpi">
-                  <span className="kpi-label">Assigned Encrypted Docs</span>
+                  <span className="kpi-label">Available Encrypted Packages</span>
                   <strong className="kpi-value">{documents.length}</strong>
                 </div>
                 <div className="kpi">
-                  <span className="kpi-label">Cached Offline</span>
+                  <span className="kpi-label">Cached Locally</span>
                   <strong className="kpi-value">{cachedPackages.length}</strong>
                 </div>
                 <div className="kpi">
-                  <span className="kpi-label">Protected Local Keys</span>
+                  <span className="kpi-label">Local Key Vault</span>
                   <strong className="kpi-value">
                     {hasLocalKeys ? "Ready" : "Not Provisioned"}
                   </strong>
-                </div>
-                <div className="kpi">
-                  <span className="kpi-label">Pending Offline Receipts</span>
-                  <strong className="kpi-value">{queuedCount}</strong>
                 </div>
               </div>
             </section>
 
             {isOnline && (
               <section className="card span-full">
-                <h3>Assigned Maritime Documents &amp; Watermark Metadata ({documents.length})</h3>
+                <div className="section-head">
+                  <div>
+                    <h3>Secure Package Download &amp; Integrity Verification</h3>
+                    <p className="muted">
+                      Download encrypted packages, verify ciphertext SHA-256 and envelope
+                      authenticity, and decrypt locally using the exact historical key.
+                    </p>
+                  </div>
+                </div>
                 {documents.length === 0 ? (
-                  <p className="muted">No encrypted documents assigned to you yet.</p>
+                  <p className="muted">No encrypted packages available for download.</p>
                 ) : (
                   <div className="table-wrap">
                     <table>
                       <thead>
                         <tr>
                           <th>Document ID</th>
-                          <th>Title &amp; File</th>
-                          <th>Watermark Info</th>
-                          <th>Offline Cache</th>
+                          <th>Package &amp; Key</th>
+                          <th>Download / Verification Status</th>
                           <th>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {documents.map((doc) => (
-                          <tr key={doc.id}>
-                            <td>
-                              <code>{doc.document_code}</code>
-                            </td>
-                            <td>
-                              <div>{doc.title}</div>
-                              <span className="muted">{doc.original_filename}</span>
-                            </td>
-                            <td>
-                              <span
-                                className={`status-tag ${
-                                  doc.watermark_status === "EMBEDDED" ? "verified" : "unverified"
-                                }`}
-                              >
-                                {doc.watermark_status || "UNAVAILABLE"}
-                              </span>
-                              {doc.watermark_algorithm && doc.watermark_algorithm !== "NONE" && (
-                                <div className="muted" style={{ fontSize: "0.78rem" }}>
-                                  {doc.watermark_algorithm}
+                        {documents.map((doc) => {
+                          const dlStatus = downloadStatusMap[doc.id];
+                          return (
+                            <tr key={doc.id}>
+                              <td>
+                                <code>{doc.document_code}</code>
+                              </td>
+                              <td>
+                                <div>{doc.title}</div>
+                                <div className="muted small">
+                                  {doc.original_filename} ·{" "}
+                                  {doc.key_code
+                                    ? `${doc.key_code} v${doc.key_version ?? 1}`
+                                    : `v${doc.key_version ?? 1}`}
                                 </div>
-                              )}
-                            </td>
-                            <td>
-                              <span
-                                className={`status-tag ${
-                                  cachedIds.has(doc.id) ? "verified" : "unverified"
-                                }`}
-                              >
-                                {cachedIds.has(doc.id) ? "CACHED OFFLINE" : "ONLINE ONLY"}
-                              </span>
-                            </td>
-                            <td className="actions-cell">
-                              <button
-                                type="button"
-                                className="btn small secondary"
-                                onClick={() => void handleDownloadForOffline(doc)}
-                                disabled={downloadingDocId === doc.id}
-                              >
-                                {downloadingDocId === doc.id
-                                  ? "Downloading..."
-                                  : cachedIds.has(doc.id)
-                                  ? "Refresh Cache"
-                                  : "Download Offline"}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn small primary"
-                                onClick={() => void handleDecryptOnline(doc)}
-                                disabled={busyDocId === doc.id}
-                              >
-                                {busyDocId === doc.id ? "Decrypting..." : "Decrypt & Verify"}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td>
+                                <span
+                                  className={`status-tag ${
+                                    dlStatus?.status === "VERIFIED"
+                                      ? "verified"
+                                      : dlStatus?.status === "FAILED"
+                                      ? "tampered"
+                                      : cachedIds.has(doc.id)
+                                      ? "verified"
+                                      : "unverified"
+                                  }`}
+                                >
+                                  {dlStatus?.status ||
+                                    (cachedIds.has(doc.id) ? "CACHED OFFLINE" : "NOT DOWNLOADED")}
+                                </span>
+                                {dlStatus?.message && (
+                                  <div className="muted small">{dlStatus.message}</div>
+                                )}
+                              </td>
+                              <td className="actions-cell">
+                                <button
+                                  type="button"
+                                  className="btn small secondary"
+                                  onClick={() => void handleDownloadForOffline(doc)}
+                                  disabled={downloadingDocId === doc.id}
+                                >
+                                  {downloadingDocId === doc.id
+                                    ? "Downloading..."
+                                    : cachedIds.has(doc.id)
+                                    ? "Re-download Package"
+                                    : "Download Package"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn small secondary"
+                                  onClick={() => void handleVerifyPackageAuthenticity(doc)}
+                                  disabled={downloadingDocId === doc.id}
+                                >
+                                  Verify Integrity
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn small primary"
+                                  onClick={() => void handleDecryptOnline(doc)}
+                                  disabled={busyDocId === doc.id}
+                                >
+                                  {busyDocId === doc.id ? "Decrypting..." : "Decrypt & Verify"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -619,9 +1401,17 @@ export function RecipientDashboardPage({ user }: Props) {
         )}
 
         {activeSection === "profile" && (
-          <div className="dashboard-grid">
-            <section className="card">
-              <h3>Recipient Profile</h3>
+          <div className="stack">
+            <ProfileSettingsSection
+              user={user}
+              onUserUpdated={(updated) => {
+                onUserUpdated?.(updated);
+                void loadOnlineData();
+              }}
+            />
+            <div className="dashboard-grid">
+              <section className="card">
+                <h3>Recipient Profile Summary</h3>
               <div className="detail-grid">
                 <div>
                   <span className="muted">Full Name</span>
@@ -702,6 +1492,7 @@ export function RecipientDashboardPage({ user }: Props) {
                 </>
               )}
             </section>
+          </div>
           </div>
         )}
 
@@ -812,12 +1603,316 @@ export function RecipientDashboardPage({ user }: Props) {
           </div>
         )}
 
+        {activeSection === "verification" && (
+          <section className="card stack">
+            <h3>Document Verification Status</h3>
+            <p className="muted">
+              Verify document integrity and cryptographic signatures locally upon decryption.
+            </p>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Document ID</th>
+                    <th>Title</th>
+                    <th>Category</th>
+                    <th>Encryption Algorithm</th>
+                    <th>Document SHA-256</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {documents.map((doc) => (
+                    <tr key={doc.id}>
+                      <td className="mono">{doc.document_code}</td>
+                      <td>{doc.title}</td>
+                      <td>{doc.category || doc.document_type}</td>
+                      <td>{doc.encryption_algorithm || "AES-256-GCM"}</td>
+                      <td className="mono small">{doc.sha256_hash.slice(0, 18)}...</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn small primary"
+                          onClick={() => void handleDecryptOnline(doc)}
+                          disabled={busyDocId === doc.id || !hasLocalKeys}
+                        >
+                          {busyDocId === doc.id ? "Verifying..." : "Decrypt & Verify"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {documents.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="muted">
+                        No documents assigned to your account.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {activeSection === "keys" && (
+          <div className="stack">
+            <section className="card stack">
+              <div className="section-header">
+                <div>
+                  <h3>My Public–Private Key ({keyVault.getStorageBackend()})</h3>
+                  <p className="muted">
+                    Generate your X25519 (key agreement) + Ed25519 (digital signature) keypair
+                    locally. Your private key never leaves your device and is never sent to your
+                    Organization Admin or stored in <code>localStorage</code>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={registeringKey || !isOnline}
+                  onClick={() => {
+                    if (
+                      hasLocalKeys &&
+                      !window.confirm(
+                        "You already have a local private key. Generating a new keypair will create a new key version; documents encrypted with older keys require your previous key backup. Continue?"
+                      )
+                    ) {
+                      return;
+                    }
+                    void handleGenerateClientKeys();
+                  }}
+                >
+                  {registeringKey
+                    ? "Generating & Submitting..."
+                    : hasLocalKeys
+                    ? "Generate Replacement Keypair"
+                    : "Generate & Submit Public Key"}
+                </button>
+              </div>
+
+              <div className="alert info">
+                <strong>Private Key Security &amp; Recovery Notice:</strong> On Web, private keys are
+                wrapped with WebCrypto and stored in IndexedDB (not equivalent to hardware-backed
+                Android Keystore). On Android, private keys are protected by{" "}
+                <code>AndroidKeyStore</code>. Losing a non-exportable private key without an
+                encrypted backup may make previously encrypted documents unrecoverable.
+              </div>
+
+              <div className="info-grid">
+                <div>
+                  <span className="label">Local Private Key Status</span>
+                  <div>
+                    <strong>{hasLocalKeys ? "Present in Secure Vault" : "Not Provisioned"}</strong>
+                  </div>
+                </div>
+                <div>
+                  <span className="label">Active Server Key ID</span>
+                  <div className="mono">
+                    {profile?.public_keys.find((k) => k.is_active)?.key_code || "Not Registered"}
+                  </div>
+                </div>
+                <div>
+                  <span className="label">Verification Status</span>
+                  <div>
+                    {profile?.public_keys.find((k) => k.is_active)?.verification_status || "Pending"}
+                  </div>
+                </div>
+                <div>
+                  <span className="label">Key Status</span>
+                  <div>{profile?.public_keys.find((k) => k.is_active)?.key_status || "Pending"}</div>
+                </div>
+              </div>
+            </section>
+
+            <section className="card stack">
+              <h3>My Key History ({keyHistory.length > 0 ? keyHistory.length : (profile?.public_keys.length ?? 0)})</h3>
+              <p className="muted">
+                Displays your registered key versions, verification status, lifecycle transitions,
+                and associated documents. Private keys are never stored on or retrieved from the server.
+              </p>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Key ID</th>
+                      <th>Type &amp; Version</th>
+                      <th>Public-Key Fingerprint</th>
+                      <th>Lifecycle Timestamps</th>
+                      <th>Verification</th>
+                      <th>Key Status</th>
+                      <th>Associated Documents</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(keyHistory.length > 0 ? keyHistory : []).map((k) => (
+                      <tr key={k.id}>
+                        <td className="mono">{k.key_code}</td>
+                        <td>
+                          <div>{k.key_type}</div>
+                          <div className="muted small">v{k.key_version}</div>
+                        </td>
+                        <td className="mono small">{k.key_fingerprint.slice(0, 20)}...</td>
+                        <td className="small">
+                          <div>Reg: {new Date(k.created_at).toLocaleString()}</div>
+                          {k.verified_at && <div>Verified: {new Date(k.verified_at).toLocaleString()}</div>}
+                          {k.retired_at && <div>Retired: {new Date(k.retired_at).toLocaleString()}</div>}
+                          {k.revoked_at && <div>Revoked: {new Date(k.revoked_at).toLocaleString()}</div>}
+                          {k.compromised_at && (
+                            <div className="text-danger">
+                              Compromised: {new Date(k.compromised_at).toLocaleString()}
+                            </div>
+                          )}
+                        </td>
+                        <td>{k.verification_status}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              k.key_status === "ACTIVE"
+                                ? "active"
+                                : k.key_status === "PENDING_VERIFICATION" || k.key_status === "RETIRED"
+                                ? "pending"
+                                : "revoked"
+                            }`}
+                          >
+                            {k.key_status}
+                          </span>
+                          {(k.compromise_reason || k.revocation_reason || k.retirement_reason) && (
+                            <div className="muted small">
+                              {k.compromise_reason || k.revocation_reason || k.retirement_reason}
+                            </div>
+                          )}
+                        </td>
+                        <td className="small">
+                          {k.associated_documents.length === 0 ? (
+                            <span className="muted">None</span>
+                          ) : (
+                            <ul className="compact-list">
+                              {k.associated_documents.map((doc) => (
+                                <li key={`${k.id}-${doc.document_id}`}>
+                                  <span className="mono">{doc.document_code}</span> — {doc.title}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {keyHistory.length === 0 && (profile?.public_keys ?? []).map((k) => (
+                      <tr key={k.id}>
+                        <td className="mono">{k.key_code || k.id.slice(0, 8)}</td>
+                        <td>
+                          <div>{k.key_type || "X25519+Ed25519"}</div>
+                          <div className="muted small">v{k.key_version ?? 1}</div>
+                        </td>
+                        <td className="mono small">{k.key_fingerprint}</td>
+                        <td>{new Date(k.created_at).toLocaleString()}</td>
+                        <td>{k.verification_status || (k.is_pop_verified ? "VERIFIED" : "PENDING")}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              k.key_status === "ACTIVE" || k.is_active ? "active" : "revoked"
+                            }`}
+                          >
+                            {k.key_status || (k.is_active ? "ACTIVE" : "REVOKED")}
+                          </span>
+                        </td>
+                        <td className="muted small">—</td>
+                      </tr>
+                    ))}
+                    {keyHistory.length === 0 && (!profile || profile.public_keys.length === 0) && (
+                      <tr>
+                        <td colSpan={7} className="muted">
+                          No public keys registered yet. Click &ldquo;Generate &amp; Submit Public
+                          Key&rdquo; above.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+
         {activeSection === "activity" && (
           <div className="dashboard-grid">
             <section className="card span-full">
               <div className="section-head">
                 <div>
-                  <h3>Local Signed Receipt Queue ({receiptQueue.length})</h3>
+                  <h3>My Activity History ({serverActivity?.account_activity.length ?? 0})</h3>
+                  <p className="muted">
+                    Authenticated account, key lifecycle, synchronization, and security audit
+                    history.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn small secondary"
+                  onClick={() => void loadOnlineData()}
+                >
+                  Refresh
+                </button>
+              </div>
+              {!serverActivity || serverActivity.account_activity.length === 0 ? (
+                <p className="muted">No account or security activity recorded yet.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Event</th>
+                        <th>Description</th>
+                        <th>Associated Document / Key</th>
+                        <th>Status</th>
+                        <th>Timestamp</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {serverActivity.account_activity.map((ev) => {
+                        const info = describeActivityEvent(ev.action, ev.details_json || {});
+                        return (
+                          <tr key={ev.id}>
+                            <td>
+                              <div>
+                                <strong>{info.title}</strong>
+                              </div>
+                              <div className="mono small muted">{ev.action}</div>
+                            </td>
+                            <td className="small">{info.description}</td>
+                            <td className="mono small">
+                              {info.docRef && <div>Doc: {info.docRef}</div>}
+                              {info.keyRef && (
+                                <div>
+                                  Key: {info.keyRef} {info.keyVer ? `(${info.keyVer})` : ""}
+                                </div>
+                              )}
+                              {!info.docRef && !info.keyRef && "—"}
+                            </td>
+                            <td>
+                              <span
+                                className={`badge ${
+                                  info.statusVal === "ALERT" || info.statusVal === "FAILED"
+                                    ? "revoked"
+                                    : "active"
+                                }`}
+                              >
+                                {info.statusVal}
+                              </span>
+                            </td>
+                            <td>{new Date(ev.created_at).toLocaleString()}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <section className="card span-full">
+              <div className="section-head">
+                <div>
+                  <h3>Local Signed Receipt Sync Queue ({receiptQueue.length})</h3>
                   <p className="muted">
                     Pending/Retry: <strong>{queuedCount}</strong> • Synced:{" "}
                     <strong>{syncedCount}</strong> • Rejected: <strong>{rejectedCount}</strong>
@@ -834,7 +1929,7 @@ export function RecipientDashboardPage({ user }: Props) {
               </div>
               {syncSummaryMsg && <div className="alert success">{syncSummaryMsg}</div>}
               {receiptQueue.length === 0 ? (
-                <p className="muted">No local receipts recorded yet.</p>
+                <p className="muted">No local receipts queued.</p>
               ) : (
                 <ul className="activity-list">
                   {receiptQueue.map((item) => (
@@ -862,70 +1957,95 @@ export function RecipientDashboardPage({ user }: Props) {
                 </ul>
               )}
             </section>
+          </div>
+        )}
 
+        {activeSection === "decryption" && (
+          <div className="dashboard-grid">
             <section className="card span-full">
-              <h3>
-                Server-Verified Decryption History (
-                {serverActivity?.decryption_history.length ?? 0})
-              </h3>
+              <div className="section-head">
+                <div>
+                  <h3>
+                    My Decryption History ({serverActivity?.decryption_history.length ?? 0})
+                  </h3>
+                  <p className="muted">
+                    Genuine client-side decryption attempts, key versions used, ciphertext
+                    integrity checks, and authentication verification outcomes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn small secondary"
+                  onClick={() => void loadOnlineData()}
+                >
+                  Refresh
+                </button>
+              </div>
               {!serverActivity || serverActivity.decryption_history.length === 0 ? (
-                <p className="muted">No server-verified decryption receipts recorded yet.</p>
+                <p className="muted">No decryption attempts recorded yet.</p>
               ) : (
                 <div className="table-wrap">
                   <table>
                     <thead>
                       <tr>
                         <th>Document</th>
-                        <th>Device / Seq</th>
-                        <th>Result</th>
-                        <th>Signature</th>
-                        <th>Client Time</th>
-                        <th>Server Received</th>
+                        <th>Recipient &amp; Distribution</th>
+                        <th>Key Used</th>
+                        <th>Result &amp; Failure Category</th>
+                        <th>Integrity / Auth</th>
+                        <th>Timestamp</th>
                       </tr>
                     </thead>
                     <tbody>
                       {serverActivity.decryption_history.map((item) => (
                         <tr key={item.id}>
                           <td>
-                            <div>{item.document_title}</div>
-                            <code>{item.document_code}</code>
+                            <div>{item.document_title || "Document"}</div>
+                            <code className="small">{item.document_code || item.document_id}</code>
                           </td>
-                          <td>
-                            {item.device_name} (Seq #{item.device_sequence_no})
+                          <td className="mono small">
+                            <div>{item.recipient_id || recCode}</div>
+                            {item.distribution_id && (
+                              <div className="muted">Dist: {item.distribution_id.slice(0, 8)}</div>
+                            )}
                           </td>
-                          <td>{item.decryption_result}</td>
+                          <td className="mono small">
+                            {item.key_code
+                              ? `${item.key_code} (v${item.key_version ?? 1})`
+                              : item.key_version
+                              ? `v${item.key_version}`
+                              : "—"}
+                          </td>
                           <td>
                             <span
                               className={`status-tag ${
-                                item.signature_verified ? "verified" : "tampered"
+                                item.decryption_result === "SUCCESS" ? "verified" : "tampered"
                               }`}
                             >
-                              {item.signature_verified ? "VALID" : "INVALID"}
+                              {item.decryption_result}
                             </span>
+                            {item.event_type && (
+                              <div className="mono small muted">{item.event_type}</div>
+                            )}
+                            {item.failure_category && (
+                              <div className="small text-danger">{item.failure_category}</div>
+                            )}
+                          </td>
+                          <td className="small">
+                            <div>
+                              Ciphertext:{" "}
+                              {item.ciphertext_integrity_verified ? "VERIFIED" : "FAILED / N/A"}
+                            </div>
+                            <div>
+                              Auth Tag: {item.authentication_verified ? "VERIFIED" : "FAILED / N/A"}
+                            </div>
                           </td>
                           <td>{new Date(item.event_timestamp).toLocaleString()}</td>
-                          <td>{new Date(item.received_at).toLocaleString()}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </section>
-
-            <section className="card span-full">
-              <h3>Account Security Activity ({serverActivity?.account_activity.length ?? 0})</h3>
-              {!serverActivity || serverActivity.account_activity.length === 0 ? (
-                <p className="muted">No account activity recorded.</p>
-              ) : (
-                <ul className="activity-list">
-                  {serverActivity.account_activity.map((ev) => (
-                    <li key={ev.id}>
-                      <span className="badge">{ev.action}</span>
-                      <span className="muted">{new Date(ev.created_at).toLocaleString()}</span>
-                    </li>
-                  ))}
-                </ul>
               )}
             </section>
           </div>

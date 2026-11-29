@@ -75,6 +75,13 @@ def _create_enroll_and_register_key(
         json={"signing_public_key": sig_pub, "encryption_public_key": enc_pub},
     )
     assert reg_key.status_code == 201
+    assert reg_key.json()["verification_status"] == "PENDING"
+    ver = client.post(
+        f"/api/v1/admin/keys/{reg_key.json()['id']}/verify",
+        headers=admin_headers,
+        json={"decision": "VERIFIED"},
+    )
+    assert ver.status_code == 200
     return rec_id, rec_headers, enc_priv
 
 
@@ -150,7 +157,8 @@ def test_multi_recipient_encryption_decryption_and_plaintext_removal(
             expected_sha256=pkg["sha256_hash"],
         )
         assert decrypted.startswith(plaintext)
-        assert pkg["original_sha256_hash"] == expected_sha256
+        assert "watermark_status" not in pkg
+        assert "watermark_id" not in pkg
 
     # Unauthorized recipient r3 is rejected (403)
     assert client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=r3_headers).status_code == 403

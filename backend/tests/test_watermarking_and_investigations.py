@@ -69,10 +69,16 @@ def _create_enrolled_recipient(
             serialization.NoEncryption(),
         )
     ).decode("ascii")
-    client.post(
+    reg_key = client.post(
         "/api/v1/recipient/keys/register",
         headers=rec_headers,
         json={"signing_public_key": sig_pub, "encryption_public_key": enc_pub},
+    )
+    assert reg_key.status_code == 201
+    client.post(
+        f"/api/v1/admin/keys/{reg_key.json()['id']}/verify",
+        headers=admin_headers,
+        json={"decision": "VERIFIED"},
     )
     return rec_id, rec_headers, enc_priv
 
@@ -123,8 +129,8 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
     decrypted_copies: dict[str, bytes] = {}
     for rid, hdrs, priv in [(r1_id, r1_headers, r1_priv), (r2_id, r2_headers, r2_priv)]:
         pkg = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=hdrs).json()
-        assert pkg["watermark_status"] == "EMBEDDED"
-        assert pkg["original_sha256_hash"] == orig_pdf_sha
+        assert "watermark_status" not in pkg
+        assert "watermark_id" not in pkg
         dec = decrypt_document_package_offline(
             recipient_x25519_private_key_b64=priv,
             document_id=pkg["document_id"],
