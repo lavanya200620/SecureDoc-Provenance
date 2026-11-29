@@ -67,6 +67,9 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
       </form>
 
       <div className="auth-footer">
+        <button type="button" className="btn link" onClick={() => onNavigate("/login")}>
+          &larr; Back to Choose Login Portal
+        </button>
         <button type="button" className="btn link" onClick={() => onNavigate("/login/recipient")}>
           Authorized Recipient Login &rarr;
         </button>

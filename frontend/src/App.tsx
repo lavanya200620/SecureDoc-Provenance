@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { BrandLogo } from "./components/BrandLogo";
 import { AdminDashboardPage } from "./features/admin/AdminDashboardPage";
 import { DocumentDetailPage } from "./features/admin/DocumentDetailPage";
 import { LoginPortalPage } from "./features/auth/LoginPortalPage";
 import { OfficerLoginPage } from "./features/auth/OfficerLoginPage";
 import { RecipientEnrollPage } from "./features/auth/RecipientEnrollPage";
 import { RecipientLoginPage } from "./features/auth/RecipientLoginPage";
+import { WelcomePage } from "./features/auth/WelcomePage";
 import { RecipientDashboardPage } from "./features/recipient/RecipientDashboardPage";
 import { ApiError, authApi } from "./services/api";
 import {
@@ -160,6 +162,15 @@ export function App() {
       );
     }
 
+    if (path === "/login") {
+      return (
+        <LoginPortalPage
+          activeRoleTab="select"
+          onSelectTab={navigate}
+          onSuccess={handleAuthSuccess}
+        />
+      );
+    }
     if (path === "/login/officer") {
       return (
         <LoginPortalPage
@@ -181,21 +192,18 @@ export function App() {
     if (path === "/enroll") {
       return <RecipientEnrollPage onSuccess={handleAuthSuccess} onNavigate={navigate} />;
     }
-    return (
-      <LoginPortalPage
-        activeRoleTab="select"
-        onSelectTab={navigate}
-        onSuccess={handleAuthSuccess}
-      />
-    );
+    return <WelcomePage onGetStarted={() => navigate("/login")} />;
   }
 
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
-          <h1>Maritime ProvenanceGuard</h1>
-          <p className="subtitle">Offline-First Cryptographic Document Provenance</p>
+        <div className="brand-header">
+          <BrandLogo size={40} />
+          <div>
+            <h1>Maritime ProvenanceGuard</h1>
+            <p className="subtitle">Secure. Verify. Trust.</p>
+          </div>
         </div>
         <div className="header-actions">
           <span className={`status-pill ${isOnline ? "online" : "offline"}`}>

@@ -115,6 +115,9 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
         <button type="button" className="btn link" onClick={() => onNavigate("/enroll")}>
           Have a temporary credential? Complete Enrollment
         </button>
+        <button type="button" className="btn link" onClick={() => onNavigate("/login")}>
+          &larr; Back to Choose Login Portal
+        </button>
         <button type="button" className="btn link" onClick={() => onNavigate("/login/officer")}>
           Main Officer Login &rarr;
         </button>
