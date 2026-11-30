@@ -1,6 +1,8 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
 import { ApiError, authApi } from "../services/api";
+import { validateIndianPhone } from "../utils/phoneValidation";
 import type { AuthenticatedUser } from "../types/domain";
+import { PhoneInput } from "./PhoneInput";
 
 interface Props {
   user: AuthenticatedUser;
@@ -50,6 +52,11 @@ export function ProfileSettingsSection({ user, onUserUpdated }: Props) {
 
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
+    const phoneErr = validateIndianPhone(phone, false);
+    if (phoneErr) {
+      setProfileErr(phoneErr);
+      return;
+    }
     setSavingProfile(true);
     setProfileErr(null);
     setProfileMsg(null);
@@ -114,7 +121,7 @@ export function ProfileSettingsSection({ user, onUserUpdated }: Props) {
             <img src={profilePicture} alt="Profile" className="profile-avatar-img" />
           ) : (
             <div className="profile-avatar-placeholder">
-              {user.full_name.slice(0, 2).toUpperCase()}
+              {(user?.full_name || user?.username || "U").slice(0, 2).toUpperCase()}
             </div>
           )}
           <div className="stack">
@@ -160,10 +167,7 @@ export function ProfileSettingsSection({ user, onUserUpdated }: Props) {
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </label>
 
-          <label className="field">
-            <span>Phone Number</span>
-            <input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          </label>
+          <PhoneInput label="Phone Number" value={phone} onChange={setPhone} />
 
           {isAdmin && (
             <label className="field">

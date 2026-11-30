@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     document_storage_dir: str = "./storage/documents"
     max_document_size_bytes: int = 25 * 1024 * 1024
     cors_origins: str = (
-        "http://localhost:5173,http://127.0.0.1:5173,capacitor://localhost,http://localhost"
+        "http://localhost:5173,http://127.0.0.1:5173,capacitor://localhost,http://localhost,https://localhost"
     )
 
     # Persistent dev-local fallback when env vars are not set.

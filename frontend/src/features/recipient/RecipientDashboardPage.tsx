@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { DownloadsManagerSection } from "../../components/DownloadsManagerSection";
+import { MobileSubsectionPager } from "../../components/MobileSubsectionPager";
 import { ProfileSettingsSection } from "../../components/ProfileSettingsSection";
 import {
   DecryptionFailure,
@@ -10,6 +12,12 @@ import {
 import { keyVault } from "../../crypto/keyVault";
 import { ApiError, recipientApi } from "../../services/api";
 import { getOrCreateDeviceIdentifier } from "../../services/authStorage";
+import { downloadService } from "../../services/downloadService";
+import {
+  clearScopedPreviews,
+  getScopedPreview,
+  setScopedPreview,
+} from "../../utils/sectionPreview";
 import { subscribeNetworkStatus } from "../../services/networkStatus";
 import { syncService } from "../../services/syncService";
 import { backupService } from "../../storage/backupService";
@@ -32,12 +40,14 @@ import type {
 interface Props {
   user: AuthenticatedUser;
   onUserUpdated?: (updated: AuthenticatedUser) => void;
+  onSignOut?: () => void;
 }
 
 type RecipientSectionId =
   | "overview"
   | "documents"
   | "download"
+  | "my_downloads"
   | "verification"
   | "keys"
   | "activity"
@@ -47,6 +57,8 @@ type RecipientSectionId =
 
 interface DecryptionFeedback {
   documentId: string;
+  documentCode?: string;
+  documentTitle?: string;
   status: "SUCCESS" | "ERROR";
   message: string;
   verifiedSha256?: string;
@@ -54,6 +66,7 @@ interface DecryptionFeedback {
   filename?: string;
   mimeType?: string;
   textPreview?: string;
+  plaintextBytes?: Uint8Array;
 }
 
 function formatBytes(bytes: number): string {
@@ -173,11 +186,20 @@ function describeActivityEvent(action: string, details: Record<string, unknown>)
   return { ...meta, docRef, keyRef, keyVer, statusVal };
 }
 
-export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
-  const recCode = (user.recipient_code || user.id).toUpperCase();
+export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props) {
+  const recCode = (user?.recipient_code || user?.id || "RECIPIENT").toUpperCase();
   const deviceIdentifier = getOrCreateDeviceIdentifier();
 
-  const [activeSection, setActiveSection] = useState<RecipientSectionId>("overview");
+  const [activeSection, setActiveSection] = useState<RecipientSectionId>(() => {
+    try {
+      const saved = sessionStorage.getItem("pg_recipient_section") as RecipientSectionId | null;
+      return saved || "overview";
+    } catch {
+      return "overview";
+    }
+  });
+  const [sectionHistory, setSectionHistory] = useState<RecipientSectionId[]>([]);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [profile, setProfile] = useState<RecipientProfile | null>(null);
   const [documents, setDocuments] = useState<RecipientDocumentSummary[]>([]);
@@ -189,7 +211,7 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
 
   const [keyInput, setKeyInput] = useState("");
-  const [decryptFeedback, setDecryptFeedback] = useState<DecryptionFeedback | null>(null);
+  const [scopedPreviews, setScopedPreviews] = useState<Record<string, DecryptionFeedback>>({});
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
   const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
   const [registeringKey, setRegisteringKey] = useState(false);
@@ -206,7 +228,14 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
   const [viewerError, setViewerError] = useState<string | null>(null);
   const [viewerPreviewMode, setViewerPreviewMode] = useState<"hex" | "base64">("hex");
   const [viewerKeyReady, setViewerKeyReady] = useState(false);
+  const [downloadFeedback, setDownloadFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      setScopedPreviews((prev) => clearScopedPreviews(prev));
+    };
+  }, [user.id]);
 
   useEffect(() => {
     return subscribeNetworkStatus(setIsOnline);
@@ -253,6 +282,44 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
       void loadOnlineData();
     }
   }, [isOnline, loadLocalState, loadOnlineData]);
+
+  useEffect(() => {
+    const onCloseOverlay = (e: Event) => {
+      if (mobileNavOpen) {
+        setMobileNavOpen(false);
+        e.preventDefault();
+        return;
+      }
+      if (encryptedViewer) {
+        setEncryptedViewer(null);
+        e.preventDefault();
+        return;
+      }
+      if (sectionHistory.length > 0) {
+        const prev = sectionHistory[sectionHistory.length - 1];
+        setSectionHistory((h) => h.slice(0, -1));
+        setActiveSection(prev);
+        try {
+          sessionStorage.setItem("pg_recipient_section", prev);
+        } catch {
+          // Ignore
+        }
+        e.preventDefault();
+        return;
+      }
+      if (activeSection !== "overview") {
+        setActiveSection("overview");
+        try {
+          sessionStorage.setItem("pg_recipient_section", "overview");
+        } catch {
+          // Ignore
+        }
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("pg-close-overlay", onCloseOverlay);
+    return () => window.removeEventListener("pg-close-overlay", onCloseOverlay);
+  }, [activeSection, encryptedViewer, mobileNavOpen, sectionHistory]);
 
   async function handleGenerateClientKeys() {
     setRegisteringKey(true);
@@ -321,25 +388,97 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
     }
   }
 
-  async function handleDownloadEncryptedArtifact(documentId: string, documentCode: string) {
+  async function handleDownloadEncryptedArtifact(
+    documentId: string,
+    documentCode: string,
+    documentTitle?: string
+  ) {
     setDownloadingDocId(documentId);
     setError(null);
+    setDownloadFeedback(null);
     try {
       const blob = await recipientApi.downloadEncryptedArtifact(documentId);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${documentCode}-${recCode}.enc`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const saved = await downloadService.saveBlobDownload({
+        ownerKey: recCode,
+        roleFolder: "Recipient",
+        categoryFolder: "Encrypted",
+        documentId,
+        documentCode,
+        documentTitle: documentTitle || documentCode,
+        filename: `${documentCode}-${recCode}.enc`,
+        mimeType: "application/octet-stream",
+        blob,
+      });
+      setDownloadFeedback(
+        `File saved successfully (${saved.filename}). Location: ${saved.storageLocation}`
+      );
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to download encrypted document artifact."
+        err instanceof Error ? err.message : "Failed to download encrypted document artifact."
       );
     } finally {
       setDownloadingDocId(null);
+    }
+  }
+
+  async function handleDownloadEncryptedReportPdf(
+    documentId: string,
+    documentCode: string,
+    documentTitle?: string
+  ) {
+    setDownloadingDocId(documentId);
+    setError(null);
+    setDownloadFeedback(null);
+    try {
+      const blob = await recipientApi.downloadEncryptedReportPdf(documentId);
+      const saved = await downloadService.saveBlobDownload({
+        ownerKey: recCode,
+        roleFolder: "Recipient",
+        categoryFolder: "Decrypted",
+        documentId,
+        documentCode,
+        documentTitle: `${documentTitle || documentCode} (Encrypted Data Report)`,
+        filename: `${documentCode}-${recCode}-encrypted-report.pdf`,
+        mimeType: "application/pdf",
+        blob,
+      });
+      setDownloadFeedback(
+        `Encrypted Data Report PDF saved (${saved.filename}). Location: ${saved.storageLocation}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to download encrypted data report PDF."
+      );
+    } finally {
+      setDownloadingDocId(null);
+    }
+  }
+
+  async function handleSaveDecryptedToStorage(feedback: DecryptionFeedback) {
+    if (!feedback.plaintextBytes || !feedback.filename) return;
+    const confirmed = window.confirm(
+      `Save decrypted document "${feedback.filename}" to Download/ProvenanceGuard/Recipient/Decrypted/? Decrypted files are readable without encryption.`
+    );
+    if (!confirmed) return;
+    setError(null);
+    setDownloadFeedback(null);
+    try {
+      const saved = await downloadService.saveDownloadedFile({
+        ownerKey: recCode,
+        roleFolder: "Recipient",
+        categoryFolder: "Decrypted",
+        documentId: feedback.documentId,
+        documentCode: feedback.documentCode || feedback.documentId,
+        documentTitle: feedback.documentTitle || feedback.filename,
+        filename: feedback.filename,
+        mimeType: feedback.mimeType || "application/octet-stream",
+        bytes: feedback.plaintextBytes,
+      });
+      setDownloadFeedback(
+        `File saved successfully (${saved.filename}). Location: ${saved.storageLocation}`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save decrypted document.");
     }
   }
 
@@ -485,7 +624,11 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
     }
   }
 
-  async function decryptPackageCore(pkg: EncryptedDocumentPackage) {
+  async function decryptPackageCore(
+    pkg: EncryptedDocumentPackage,
+    targetSection: RecipientSectionId
+  ) {
+    const scope = { role: user.role, userId: user.id, module: targetSection };
     const keyRefs = [pkg.envelope.key_id, pkg.envelope.recipient_key_fingerprint];
     const bundle = await keyVault.loadPrivateKeysForExactKey(recCode, keyRefs);
     if (!bundle?.x25519PrivateKey) {
@@ -628,47 +771,64 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
         : undefined;
 
     await loadLocalState();
-    setDecryptFeedback({
-      documentId: pkg.document_id,
-      status: "SUCCESS",
-      message: `Decryption successful.${receiptNote}`,
-      verifiedSha256: result.actualSha256,
-      downloadUrl: url,
-      filename: pkg.original_filename,
-      mimeType: pkg.mime_type,
-      textPreview,
-    });
+    setScopedPreviews((prev) =>
+      setScopedPreview(prev, scope, {
+        documentId: pkg.document_id,
+        documentCode: pkg.document_code,
+        documentTitle: pkg.title,
+        status: "SUCCESS",
+        message: `Decryption successful.${receiptNote}`,
+        verifiedSha256: result.actualSha256,
+        downloadUrl: url,
+        filename: pkg.original_filename,
+        mimeType: pkg.mime_type,
+        textPreview,
+        plaintextBytes: result.plaintext,
+      })
+    );
   }
 
-  async function handleDecryptCached(record: CachedEncryptedPackageRecord) {
+  async function handleDecryptCached(
+    record: CachedEncryptedPackageRecord,
+    targetSection: RecipientSectionId = activeSection
+  ) {
+    const scope = { role: user.role, userId: user.id, module: targetSection };
     setBusyDocId(record.documentId);
-    setDecryptFeedback(null);
+    setScopedPreviews((prev) => setScopedPreview(prev, scope, null));
     try {
-      await decryptPackageCore(record.packageData);
+      await decryptPackageCore(record.packageData, targetSection);
     } catch (err) {
-      setDecryptFeedback({
-        documentId: record.documentId,
-        status: "ERROR",
-        message: formatRecipientDecryptError(err),
-      });
+      setScopedPreviews((prev) =>
+        setScopedPreview(prev, scope, {
+          documentId: record.documentId,
+          status: "ERROR",
+          message: formatRecipientDecryptError(err),
+        })
+      );
     } finally {
       setBusyDocId(null);
     }
   }
 
-  async function handleDecryptOnline(doc: RecipientDocumentSummary) {
+  async function handleDecryptOnline(
+    doc: RecipientDocumentSummary,
+    targetSection: RecipientSectionId = activeSection
+  ) {
+    const scope = { role: user.role, userId: user.id, module: targetSection };
     setBusyDocId(doc.id);
-    setDecryptFeedback(null);
+    setScopedPreviews((prev) => setScopedPreview(prev, scope, null));
     try {
       const cached = await offlineStore.getCachedPackage(recCode, doc.id);
       const pkg = cached ? cached.packageData : await recipientApi.getDocumentPackage(doc.id);
-      await decryptPackageCore(pkg);
+      await decryptPackageCore(pkg, targetSection);
     } catch (err) {
-      setDecryptFeedback({
-        documentId: doc.id,
-        status: "ERROR",
-        message: formatRecipientDecryptError(err),
-      });
+      setScopedPreviews((prev) =>
+        setScopedPreview(prev, scope, {
+          documentId: doc.id,
+          status: "ERROR",
+          message: formatRecipientDecryptError(err),
+        })
+      );
     } finally {
       setBusyDocId(null);
     }
@@ -682,11 +842,190 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
   const cachedBytes = cachedPackages.reduce((sum, item) => sum + item.cachedByteSize, 0);
   const cachedIds = new Set(cachedPackages.map((c) => c.documentId));
 
+  const recipientSectionTitles: Record<RecipientSectionId, string> = {
+    overview: "Dashboard Overview",
+    documents: "My Assigned Documents",
+    download: "Secure Download",
+    my_downloads: "My Downloads",
+    verification: "Document Verification",
+    keys: "My Public–Private Key",
+    activity: "My Activity History",
+    decryption: "My Decryption History",
+    offline: "Offline Vault & Backups",
+    profile: "Profile & Settings",
+  };
+
+  function selectRecipientSection(sec: RecipientSectionId) {
+    if (sec !== activeSection) {
+      setSectionHistory((prev) => [...prev, activeSection]);
+    }
+    setActiveSection(sec);
+    try {
+      sessionStorage.setItem("pg_recipient_section", sec);
+    } catch {
+      // Ignore
+    }
+    setMobileNavOpen(false);
+  }
+
+  function renderSectionDecryptedPreview(section: RecipientSectionId) {
+    const scope = { role: user.role, userId: user.id, module: section };
+    const feedback = getScopedPreview(scopedPreviews, scope);
+    if (!feedback) return null;
+
+    return (
+      <section className="card span-full" style={{ marginBottom: "0.75rem" }}>
+        <div
+          className={`alert ${feedback.status === "SUCCESS" ? "success" : "error"}`}
+          style={{ marginBottom: 0 }}
+        >
+          <div className="section-header" style={{ marginBottom: "0.5rem" }}>
+            <div className="inline-actions">
+              <span
+                className={`status-tag ${
+                  feedback.status === "SUCCESS" ? "verified" : "tampered"
+                }`}
+              >
+                {feedback.status === "SUCCESS" ? "Successfully Decrypted" : "Decryption Failed"}
+              </span>
+              <strong>{feedback.message}</strong>
+            </div>
+            <button
+              type="button"
+              className="btn small secondary"
+              onClick={() => setScopedPreviews((prev) => setScopedPreview(prev, scope, null))}
+            >
+              Close Preview
+            </button>
+          </div>
+          {feedback.verifiedSha256 && (
+            <div className="stack" style={{ marginTop: "0.35rem" }}>
+              <div className="inline-actions">
+                <span className="badge active">SHA-256 MATCH VERIFIED</span>
+                <span className="small muted">
+                  Original &amp; Restored Document Hashes Match (AES-256-GCM Authenticated)
+                </span>
+              </div>
+              <div className="mono-break small">
+                Restored Document SHA-256: <code>{feedback.verifiedSha256}</code>
+              </div>
+            </div>
+          )}
+          {feedback.status === "SUCCESS" &&
+            feedback.downloadUrl &&
+            feedback.mimeType === "application/pdf" && (
+              <div style={{ marginTop: "0.75rem" }}>
+                <iframe
+                  title={feedback.filename || "Decrypted PDF Preview"}
+                  src={feedback.downloadUrl}
+                  style={{
+                    width: "100%",
+                    height: "460px",
+                    border: "1px solid #C9E2F8",
+                    borderRadius: "8px",
+                    background: "#FFFFFF",
+                  }}
+                />
+              </div>
+            )}
+          {feedback.status === "SUCCESS" &&
+            feedback.downloadUrl &&
+            feedback.mimeType?.startsWith("image/") && (
+              <div style={{ marginTop: "0.75rem" }}>
+                <img
+                  src={feedback.downloadUrl}
+                  alt={feedback.filename || "Decrypted preview"}
+                  style={{ maxWidth: "100%", maxHeight: "420px", borderRadius: "8px" }}
+                />
+              </div>
+            )}
+          {feedback.status === "SUCCESS" && feedback.textPreview !== undefined && (
+            <pre
+              style={{
+                marginTop: "0.75rem",
+                padding: "0.75rem",
+                background: "#FFFFFF",
+                border: "1px solid #C9E2F8",
+                borderRadius: "8px",
+                maxHeight: "320px",
+                overflow: "auto",
+                whiteSpace: "pre-wrap",
+              }}
+            >
+              {feedback.textPreview}
+            </pre>
+          )}
+          {feedback.downloadUrl && feedback.filename && (
+            <div className="inline-actions" style={{ marginTop: "0.5rem" }}>
+              <button
+                type="button"
+                className="btn small primary"
+                onClick={() => void handleSaveDecryptedToStorage(feedback)}
+              >
+                Download Decrypted ({feedback.filename})
+              </button>
+              <a
+                className="btn small secondary"
+                href={feedback.downloadUrl}
+                download={feedback.filename}
+              >
+                Browser Quick Save
+              </a>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <div className="dashboard-layout">
-      <aside className="sidebar" aria-label="Recipient Navigation">
+      <div className="mobile-dash-bar">
+        <button
+          type="button"
+          className="hamburger-btn"
+          aria-label="Open navigation menu"
+          aria-expanded={mobileNavOpen}
+          onClick={() => setMobileNavOpen(true)}
+        >
+          <span />
+          <span />
+          <span />
+        </button>
+        <div className="mobile-dash-title">{recipientSectionTitles[activeSection]}</div>
+        <button
+          type="button"
+          className="btn small secondary"
+          onClick={() => selectRecipientSection("profile")}
+        >
+          Profile
+        </button>
+      </div>
+
+      {mobileNavOpen && (
+        <div
+          className="mobile-drawer-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`sidebar ${mobileNavOpen ? "drawer-open" : ""}`}
+        aria-label="Recipient Navigation"
+      >
         <div className="sidebar-header">
-          <div className="auth-badge recipient">Authorized Recipient</div>
+          <div className="sidebar-top-row">
+            <div className="auth-badge recipient">Authorized Recipient</div>
+            <button
+              type="button"
+              className="mobile-drawer-close"
+              aria-label="Close navigation menu"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              &times;
+            </button>
+          </div>
           <div className="sidebar-user">{user.full_name}</div>
           <div className="muted">
             <code>{recCode}</code>
@@ -696,56 +1035,63 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
           <button
             type="button"
             className={`nav-btn ${activeSection === "overview" ? "active" : ""}`}
-            onClick={() => setActiveSection("overview")}
+            onClick={() => selectRecipientSection("overview")}
           >
             Dashboard Overview
           </button>
           <button
             type="button"
             className={`nav-btn ${activeSection === "documents" ? "active" : ""}`}
-            onClick={() => setActiveSection("documents")}
+            onClick={() => selectRecipientSection("documents")}
           >
             My Assigned Documents
           </button>
           <button
             type="button"
             className={`nav-btn ${activeSection === "download" ? "active" : ""}`}
-            onClick={() => setActiveSection("download")}
+            onClick={() => selectRecipientSection("download")}
           >
             Secure Download
           </button>
           <button
             type="button"
+            className={`nav-btn ${activeSection === "my_downloads" ? "active" : ""}`}
+            onClick={() => selectRecipientSection("my_downloads")}
+          >
+            My Downloads
+          </button>
+          <button
+            type="button"
             className={`nav-btn ${activeSection === "verification" ? "active" : ""}`}
-            onClick={() => setActiveSection("verification")}
+            onClick={() => selectRecipientSection("verification")}
           >
             Document Verification
           </button>
           <button
             type="button"
             className={`nav-btn ${activeSection === "keys" ? "active" : ""}`}
-            onClick={() => setActiveSection("keys")}
+            onClick={() => selectRecipientSection("keys")}
           >
             My Public–Private Key
           </button>
           <button
             type="button"
             className={`nav-btn ${activeSection === "activity" ? "active" : ""}`}
-            onClick={() => setActiveSection("activity")}
+            onClick={() => selectRecipientSection("activity")}
           >
             My Activity History
           </button>
           <button
             type="button"
             className={`nav-btn ${activeSection === "decryption" ? "active" : ""}`}
-            onClick={() => setActiveSection("decryption")}
+            onClick={() => selectRecipientSection("decryption")}
           >
             My Decryption History
           </button>
           <button
             type="button"
             className={`nav-btn ${activeSection === "offline" ? "active" : ""}`}
-            onClick={() => setActiveSection("offline")}
+            onClick={() => selectRecipientSection("offline")}
           >
             Offline Vault &amp; Backups
           </button>
@@ -754,11 +1100,24 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
           <button
             type="button"
             className={`nav-btn ${activeSection === "profile" ? "active" : ""}`}
-            onClick={() => setActiveSection("profile")}
-            style={{ width: "100%", marginBottom: "0.5rem" }}
+            onClick={() => selectRecipientSection("profile")}
+            style={{ width: "100%", marginBottom: "0.4rem" }}
           >
             Profile &amp; Settings
           </button>
+          {onSignOut && (
+            <button
+              type="button"
+              className="nav-btn danger-link"
+              onClick={() => {
+                setMobileNavOpen(false);
+                onSignOut();
+              }}
+              style={{ width: "100%", marginBottom: "0.4rem" }}
+            >
+              Sign Out
+            </button>
+          )}
           <div className="muted" style={{ fontSize: "0.8rem" }}>
             Last Sync: {lastSyncTime ? new Date(lastSyncTime).toLocaleString() : "Never"}
           </div>
@@ -774,88 +1133,7 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
           </div>
         )}
         {error && <div className="alert error">{error}</div>}
-
-        {decryptFeedback && (
-          <section className="card" style={{ marginBottom: "1rem" }}>
-            <div
-              className={`alert ${decryptFeedback.status === "SUCCESS" ? "success" : "error"}`}
-              style={{ marginBottom: 0 }}
-            >
-              <div className="inline-actions" style={{ marginBottom: "0.5rem" }}>
-                <span
-                  className={`status-tag ${
-                    decryptFeedback.status === "SUCCESS" ? "verified" : "tampered"
-                  }`}
-                >
-                  {decryptFeedback.status === "SUCCESS"
-                    ? "Successfully Decrypted"
-                    : "Decryption Failed"}
-                </span>
-                <strong>{decryptFeedback.message}</strong>
-              </div>
-              {decryptFeedback.verifiedSha256 && (
-                <div className="mono-break">
-                  Verified Document SHA-256: <code>{decryptFeedback.verifiedSha256}</code>
-                </div>
-              )}
-              {decryptFeedback.status === "SUCCESS" &&
-                decryptFeedback.downloadUrl &&
-                decryptFeedback.mimeType === "application/pdf" && (
-                  <div style={{ marginTop: "0.75rem" }}>
-                    <iframe
-                      title={decryptFeedback.filename || "Decrypted PDF Preview"}
-                      src={decryptFeedback.downloadUrl}
-                      style={{
-                        width: "100%",
-                        height: "460px",
-                        border: "1px solid #C9E2F8",
-                        borderRadius: "8px",
-                        background: "#FFFFFF",
-                      }}
-                    />
-                  </div>
-                )}
-              {decryptFeedback.status === "SUCCESS" &&
-                decryptFeedback.downloadUrl &&
-                decryptFeedback.mimeType?.startsWith("image/") && (
-                  <div style={{ marginTop: "0.75rem" }}>
-                    <img
-                      src={decryptFeedback.downloadUrl}
-                      alt={decryptFeedback.filename || "Decrypted preview"}
-                      style={{ maxWidth: "100%", maxHeight: "420px", borderRadius: "8px" }}
-                    />
-                  </div>
-                )}
-              {decryptFeedback.status === "SUCCESS" && decryptFeedback.textPreview !== undefined && (
-                <pre
-                  style={{
-                    marginTop: "0.75rem",
-                    padding: "0.75rem",
-                    background: "#FFFFFF",
-                    border: "1px solid #C9E2F8",
-                    borderRadius: "8px",
-                    maxHeight: "320px",
-                    overflow: "auto",
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {decryptFeedback.textPreview}
-                </pre>
-              )}
-              {decryptFeedback.downloadUrl && decryptFeedback.filename && (
-                <div style={{ marginTop: "0.5rem" }}>
-                  <a
-                    className="btn small primary"
-                    href={decryptFeedback.downloadUrl}
-                    download={decryptFeedback.filename}
-                  >
-                    Open / Save Verified Document ({decryptFeedback.filename})
-                  </a>
-                </div>
-              )}
-            </div>
-          </section>
-        )}
+        {downloadFeedback && <div className="alert success">{downloadFeedback}</div>}
 
         {activeSection === "overview" && (
           <div className="dashboard-grid">
@@ -909,15 +1187,67 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
           </div>
         )}
 
+        {activeSection === "my_downloads" && (
+          <div className="dashboard-grid">
+            {renderSectionDecryptedPreview("my_downloads")}
+            <DownloadsManagerSection
+              ownerKey={recCode}
+              roleFolder="Recipient"
+              title="My Downloads"
+              subtitle="Authorized encrypted and decrypted files saved under Download/ProvenanceGuard/Recipient/."
+              onOpenEncrypted={async (rec) => {
+                const assignedDoc = documents.find((d) => d.id === rec.documentId);
+                const cachedPkg = cachedPackages.find((c) => c.documentId === rec.documentId);
+                if (!assignedDoc && !cachedPkg) {
+                  throw new Error(
+                    "You are not currently authorized to decrypt this document, or it is no longer assigned to you."
+                  );
+                }
+                if (isOnline && assignedDoc) {
+                  await handleDecryptOnline(assignedDoc, "my_downloads");
+                } else if (cachedPkg) {
+                  await handleDecryptCached(cachedPkg, "my_downloads");
+                } else {
+                  throw new Error(
+                    "Document package is not cached for offline decryption. Connect to the server and try again."
+                  );
+                }
+              }}
+              onDownloadAgain={async (rec) => {
+                if (rec.categoryFolder === "Encrypted") {
+                  const blob = await recipientApi.downloadEncryptedArtifact(rec.documentId);
+                  await downloadService.saveBlobDownload({
+                    ownerKey: recCode,
+                    roleFolder: "Recipient",
+                    categoryFolder: "Encrypted",
+                    documentId: rec.documentId,
+                    documentCode: rec.documentCode,
+                    documentTitle: rec.documentTitle,
+                    filename: rec.filename,
+                    mimeType: rec.mimeType,
+                    blob,
+                  });
+                } else {
+                  throw new Error(
+                    "To re-save a decrypted file, decrypt the document in My Assigned Documents and confirm saving."
+                  );
+                }
+              }}
+            />
+          </div>
+        )}
+
         {activeSection === "documents" && (
           <div className="dashboard-grid">
+            {renderSectionDecryptedPreview("documents")}
             <section className="card span-full">
               <div className="section-head">
                 <div>
-                  <h3>My Assigned Documents ({documents.length})</h3>
+                  <h3>Encrypted Received — My Assigned Documents ({documents.length})</h3>
                   <p className="muted">
-                    Documents assigned and encrypted specifically for your account within your
-                    organization.
+                    Encrypted AES-256-GCM packages assigned to your account. Inspect ciphertext,
+                    download the raw <code>.enc</code> package, or choose <strong>Open Securely</strong>{" "}
+                    to decrypt and verify in-app.
                   </p>
                 </div>
                 <button
@@ -954,7 +1284,7 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                           <td>
                             <div>{doc.title}</div>
                             <span className="muted small">
-                              {doc.original_filename} ({doc.file_extension.toUpperCase()})
+                              {doc.original_filename} ({(doc.file_extension || "FILE").toUpperCase()})
                             </span>
                           </td>
                           <td>{doc.category || doc.document_type}</td>
@@ -962,8 +1292,8 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                             {doc.distributed_at
                               ? new Date(doc.distributed_at).toLocaleString()
                               : doc.encrypted_at
-                              ? new Date(doc.encrypted_at).toLocaleString()
-                              : "—"}
+                                ? new Date(doc.encrypted_at).toLocaleString()
+                                : "—"}
                           </td>
                           <td>
                             <span className="badge active">
@@ -975,8 +1305,8 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                             {doc.key_code
                               ? `${doc.key_code} (v${doc.key_version ?? 1})`
                               : doc.key_version
-                              ? `v${doc.key_version}`
-                              : "—"}
+                                ? `v${doc.key_version}`
+                                : "—"}
                           </td>
                           <td className="actions-cell">
                             <button
@@ -998,6 +1328,20 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                               {downloadingDocId === doc.id
                                 ? "Downloading..."
                                 : "Download Encrypted Document"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn small secondary"
+                              onClick={() =>
+                                void handleDownloadEncryptedReportPdf(
+                                  doc.id,
+                                  doc.document_code,
+                                  doc.title
+                                )
+                              }
+                              disabled={downloadingDocId === doc.id}
+                            >
+                              Download Encrypted Data Report (.pdf)
                             </button>
                             <button
                               type="button"
@@ -1045,9 +1389,8 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                     <div className="inline-actions">
                       <span className="status-tag verified">Encrypted Artifact Available</span>
                       <span
-                        className={`status-tag ${
-                          encryptedViewer.integrity_verified ? "verified" : "tampered"
-                        }`}
+                        className={`status-tag ${encryptedViewer.integrity_verified ? "verified" : "tampered"
+                          }`}
                       >
                         {encryptedViewer.integrity_verified
                           ? "Integrity Verified"
@@ -1077,7 +1420,7 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                         <span className="label">Original File Metadata</span>
                         <div>
                           {encryptedViewer.original_filename} (
-                          {encryptedViewer.file_extension.toUpperCase()} ·{" "}
+                          {(encryptedViewer.file_extension || "FILE").toUpperCase()} ·{" "}
                           {formatBytes(encryptedViewer.original_file_size_bytes)})
                         </div>
                       </div>
@@ -1141,18 +1484,16 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                         <div className="inline-actions">
                           <button
                             type="button"
-                            className={`btn small ${
-                              viewerPreviewMode === "hex" ? "primary" : "secondary"
-                            }`}
+                            className={`btn small ${viewerPreviewMode === "hex" ? "primary" : "secondary"
+                              }`}
                             onClick={() => setViewerPreviewMode("hex")}
                           >
                             Hex
                           </button>
                           <button
                             type="button"
-                            className={`btn small ${
-                              viewerPreviewMode === "base64" ? "primary" : "secondary"
-                            }`}
+                            className={`btn small ${viewerPreviewMode === "base64" ? "primary" : "secondary"
+                              }`}
                             onClick={() => setViewerPreviewMode("base64")}
                           >
                             Base64
@@ -1195,6 +1536,20 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                       <button
                         type="button"
                         className="btn secondary"
+                        onClick={() =>
+                          void handleDownloadEncryptedReportPdf(
+                            encryptedViewer.document_id,
+                            encryptedViewer.document_code,
+                            encryptedViewer.title
+                          )
+                        }
+                        disabled={downloadingDocId === encryptedViewer.document_id}
+                      >
+                        Download Encrypted Data Report (.pdf)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn secondary"
                         onClick={() => void handleOpenEncryptedViewer(encryptedViewer.document_id)}
                       >
                         Re-verify Integrity
@@ -1224,6 +1579,7 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
 
         {activeSection === "download" && (
           <div className="dashboard-grid">
+            {renderSectionDecryptedPreview("download")}
             <section className="card span-full">
               <div className="kpi-row">
                 <div className="kpi">
@@ -1286,15 +1642,14 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                               </td>
                               <td>
                                 <span
-                                  className={`status-tag ${
-                                    dlStatus?.status === "VERIFIED"
+                                  className={`status-tag ${dlStatus?.status === "VERIFIED"
                                       ? "verified"
                                       : dlStatus?.status === "FAILED"
-                                      ? "tampered"
-                                      : cachedIds.has(doc.id)
-                                      ? "verified"
-                                      : "unverified"
-                                  }`}
+                                        ? "tampered"
+                                        : cachedIds.has(doc.id)
+                                          ? "verified"
+                                          : "unverified"
+                                    }`}
                                 >
                                   {dlStatus?.status ||
                                     (cachedIds.has(doc.id) ? "CACHED OFFLINE" : "NOT DOWNLOADED")}
@@ -1313,8 +1668,8 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                                   {downloadingDocId === doc.id
                                     ? "Downloading..."
                                     : cachedIds.has(doc.id)
-                                    ? "Re-download Package"
-                                    : "Download Package"}
+                                      ? "Re-download Package"
+                                      : "Download Package"}
                                 </button>
                                 <button
                                   type="button"
@@ -1376,6 +1731,20 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                           <td className="actions-cell">
                             <button
                               type="button"
+                              className="btn small secondary"
+                              onClick={() =>
+                                void handleDownloadEncryptedReportPdf(
+                                  rec.documentId,
+                                  rec.documentCode,
+                                  rec.title
+                                )
+                              }
+                              disabled={downloadingDocId === rec.documentId}
+                            >
+                              Download Encrypted Data Report (.pdf)
+                            </button>
+                            <button
+                              type="button"
                               className="btn small primary"
                               onClick={() => void handleDecryptCached(rec)}
                               disabled={busyDocId === rec.documentId}
@@ -1412,93 +1781,100 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
             <div className="dashboard-grid">
               <section className="card">
                 <h3>Recipient Profile Summary</h3>
-              <div className="detail-grid">
-                <div>
-                  <span className="muted">Full Name</span>
+                <div className="detail-grid">
                   <div>
-                    <strong>{profile?.full_name ?? user.full_name}</strong>
+                    <span className="muted">Full Name</span>
+                    <div>
+                      <strong>{profile?.full_name ?? user.full_name}</strong>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="muted">Recipient ID</span>
+                    <div>
+                      <code>{profile?.recipient_code ?? recCode}</code>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="muted">Login ID (Username)</span>
+                    <div>
+                      <code>{profile?.username ?? user.username}</code>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="muted">Contact Email</span>
+                    <div>{profile?.email ?? user.email ?? "Not configured"}</div>
+                  </div>
+                  <div>
+                    <span className="muted">Assigned Vessel / Unit</span>
+                    <div>{profile?.vessel_or_unit ?? user.vessel_or_unit ?? "Unassigned"}</div>
                   </div>
                 </div>
-                <div>
-                  <span className="muted">Recipient ID</span>
-                  <div>
-                    <code>{profile?.recipient_code ?? recCode}</code>
-                  </div>
-                </div>
-                <div>
-                  <span className="muted">Login ID (Username)</span>
-                  <div>
-                    <code>{profile?.username ?? user.username}</code>
-                  </div>
-                </div>
-                <div>
-                  <span className="muted">Contact Email</span>
-                  <div>{profile?.email ?? user.email ?? "Not configured"}</div>
-                </div>
-                <div>
-                  <span className="muted">Assigned Vessel / Unit</span>
-                  <div>{profile?.vessel_or_unit ?? user.vessel_or_unit ?? "Unassigned"}</div>
-                </div>
-              </div>
-            </section>
+              </section>
 
-            <section className="card">
-              <h3>Account &amp; Registered Devices</h3>
-              <div className="detail-grid" style={{ marginBottom: "1rem" }}>
-                <div>
-                  <span className="muted">Account Status</span>
+              <section className="card">
+                <h3>Account &amp; Registered Devices</h3>
+                <div className="detail-grid" style={{ marginBottom: "1rem" }}>
                   <div>
-                    <span
-                      className={`status-tag ${(
-                        profile?.status ?? user.status
-                      ).toLowerCase()}`}
-                    >
-                      {profile?.status ?? user.status}
-                    </span>
+                    <span className="muted">Account Status</span>
+                    <div>
+                      <span
+                        className={`status-tag ${(
+                          profile?.status ?? user.status
+                        ).toLowerCase()}`}
+                      >
+                        {profile?.status ?? user.status}
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <span className="muted">Last Login</span>
                   <div>
-                    {profile?.last_login_at
-                      ? new Date(profile.last_login_at).toLocaleString()
-                      : "Current Session"}
+                    <span className="muted">Last Login</span>
+                    <div>
+                      {profile?.last_login_at
+                        ? new Date(profile.last_login_at).toLocaleString()
+                        : "Current Session"}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="muted">Current Device ID</span>
+                    <div className="mono-break">
+                      <code>{deviceIdentifier}</code>
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <span className="muted">Current Device ID</span>
-                  <div className="mono-break">
-                    <code>{deviceIdentifier}</code>
-                  </div>
-                </div>
-              </div>
 
-              {profile && profile.devices.length > 0 && (
-                <>
-                  <h4>Registered Devices ({profile.devices.length})</h4>
-                  <ul className="activity-list">
-                    {profile.devices.map((dev) => (
-                      <li key={dev.id}>
-                        <span>
-                          <strong>{dev.device_name}</strong> ({dev.platform})
-                        </span>
-                        <span className="muted">
-                          {dev.is_active ? "Active" : "Revoked"} •{" "}
-                          {new Date(dev.last_seen_at).toLocaleString()}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </section>
-          </div>
+                {profile && profile.devices.length > 0 && (
+                  <>
+                    <h4>Registered Devices ({profile.devices.length})</h4>
+                    <ul className="activity-list">
+                      {profile.devices.map((dev) => (
+                        <li key={dev.id}>
+                          <span>
+                            <strong>{dev.device_name}</strong> ({dev.platform})
+                          </span>
+                          <span className="muted">
+                            {dev.is_active ? "Active" : "Revoked"} •{" "}
+                            {new Date(dev.last_seen_at).toLocaleString()}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </section>
+            </div>
           </div>
         )}
 
         {activeSection === "offline" && (
-          <div className="dashboard-grid">
-            <section className="card">
+          <MobileSubsectionPager
+            storageKey="pg_recipient_sub_offline"
+            desktopClassName="dashboard-grid"
+            items={[
+              {
+                id: "key_protection",
+                label: "Device Key Protection",
+                render: () => (
+                  <section className="card">
               <h3>Device Key Protection ({keyVault.getStorageBackend()})</h3>
               <p className="muted">
                 Private keys are protected by Android Keystore on native Android or WebCrypto
@@ -1534,8 +1910,13 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                 </button>
               </div>
             </section>
-
-            <section className="card">
+                ),
+              },
+              {
+                id: "cache_overview",
+                label: "Cache & Storage Overview",
+                render: () => (
+                  <section className="card">
               <h3>Cache &amp; Storage Overview</h3>
               <div className="detail-grid">
                 <div>
@@ -1554,8 +1935,13 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                 </div>
               </div>
             </section>
-
-            <section className="card span-full">
+                ),
+              },
+              {
+                id: "offline_backup",
+                label: "Encrypted Offline Backup & Restore",
+                render: () => (
+                  <section className="card span-full">
               <h3>Disaster Recovery: Encrypted Offline Backup &amp; Restore</h3>
               <p className="muted">
                 Exports encrypted document packages, signed receipts, and sequence counters
@@ -1600,7 +1986,10 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                 </div>
               </div>
             </section>
-          </div>
+                ),
+              },
+            ]}
+          />
         )}
 
         {activeSection === "verification" && (
@@ -1685,8 +2074,8 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                   {registeringKey
                     ? "Generating & Submitting..."
                     : hasLocalKeys
-                    ? "Generate Replacement Keypair"
-                    : "Generate & Submit Public Key"}
+                      ? "Generate Replacement Keypair"
+                      : "Generate & Submit Public Key"}
                 </button>
               </div>
 
@@ -1767,14 +2156,16 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                         <td>
                           <span
                             className={`badge ${
-                              k.key_status === "ACTIVE"
+                              k.assignment_status === "AVAILABLE" && k.key_status === "ACTIVE"
                                 ? "active"
-                                : k.key_status === "PENDING_VERIFICATION" || k.key_status === "RETIRED"
-                                ? "pending"
-                                : "revoked"
+                                : k.assignment_status === "ASSIGNED" ||
+                                    k.key_status === "PENDING_VERIFICATION" ||
+                                    k.key_status === "RETIRED"
+                                  ? "pending"
+                                  : "revoked"
                             }`}
                           >
-                            {k.key_status}
+                            {k.assignment_status || k.key_status}
                           </span>
                           {(k.compromise_reason || k.revocation_reason || k.retirement_reason) && (
                             <div className="muted small">
@@ -1809,9 +2200,8 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                         <td>{k.verification_status || (k.is_pop_verified ? "VERIFIED" : "PENDING")}</td>
                         <td>
                           <span
-                            className={`badge ${
-                              k.key_status === "ACTIVE" || k.is_active ? "active" : "revoked"
-                            }`}
+                            className={`badge ${k.key_status === "ACTIVE" || k.is_active ? "active" : "revoked"
+                              }`}
                           >
                             {k.key_status || (k.is_active ? "ACTIVE" : "REVOKED")}
                           </span>
@@ -1835,129 +2225,143 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
         )}
 
         {activeSection === "activity" && (
-          <div className="dashboard-grid">
-            <section className="card span-full">
-              <div className="section-head">
-                <div>
-                  <h3>My Activity History ({serverActivity?.account_activity.length ?? 0})</h3>
-                  <p className="muted">
-                    Authenticated account, key lifecycle, synchronization, and security audit
-                    history.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn small secondary"
-                  onClick={() => void loadOnlineData()}
-                >
-                  Refresh
-                </button>
-              </div>
-              {!serverActivity || serverActivity.account_activity.length === 0 ? (
-                <p className="muted">No account or security activity recorded yet.</p>
-              ) : (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Event</th>
-                        <th>Description</th>
-                        <th>Associated Document / Key</th>
-                        <th>Status</th>
-                        <th>Timestamp</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {serverActivity.account_activity.map((ev) => {
-                        const info = describeActivityEvent(ev.action, ev.details_json || {});
-                        return (
-                          <tr key={ev.id}>
-                            <td>
-                              <div>
-                                <strong>{info.title}</strong>
-                              </div>
-                              <div className="mono small muted">{ev.action}</div>
-                            </td>
-                            <td className="small">{info.description}</td>
-                            <td className="mono small">
-                              {info.docRef && <div>Doc: {info.docRef}</div>}
-                              {info.keyRef && (
-                                <div>
-                                  Key: {info.keyRef} {info.keyVer ? `(${info.keyVer})` : ""}
-                                </div>
-                              )}
-                              {!info.docRef && !info.keyRef && "—"}
-                            </td>
-                            <td>
-                              <span
-                                className={`badge ${
-                                  info.statusVal === "ALERT" || info.statusVal === "FAILED"
-                                    ? "revoked"
-                                    : "active"
-                                }`}
-                              >
-                                {info.statusVal}
-                              </span>
-                            </td>
-                            <td>{new Date(ev.created_at).toLocaleString()}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-
-            <section className="card span-full">
-              <div className="section-head">
-                <div>
-                  <h3>Local Signed Receipt Sync Queue ({receiptQueue.length})</h3>
-                  <p className="muted">
-                    Pending/Retry: <strong>{queuedCount}</strong> • Synced:{" "}
-                    <strong>{syncedCount}</strong> • Rejected: <strong>{rejectedCount}</strong>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn secondary"
-                  onClick={() => void handleSyncReceipts(true)}
-                  disabled={syncingReceipts || queuedCount === 0 || !isOnline}
-                >
-                  {syncingReceipts ? "Syncing..." : `Sync / Retry Now (${queuedCount})`}
-                </button>
-              </div>
-              {syncSummaryMsg && <div className="alert success">{syncSummaryMsg}</div>}
-              {receiptQueue.length === 0 ? (
-                <p className="muted">No local receipts queued.</p>
-              ) : (
-                <ul className="activity-list">
-                  {receiptQueue.map((item) => (
-                    <li key={item.eventId}>
+          <MobileSubsectionPager
+            storageKey="pg_rec_sub_activity"
+            items={[
+              {
+                id: "account_activity",
+                label: "Account & Security Activity",
+                render: () => (
+                  <section className="card span-full">
+                    <div className="section-head">
                       <div>
-                        <strong>{item.documentCode}</strong> • Seq #{item.receipt.device_sequence_no}{" "}
-                        • {new Date(item.receipt.event_timestamp).toLocaleString()}
-                        {item.conflictReason && (
-                          <div className="muted">Conflict: {item.conflictReason}</div>
-                        )}
+                        <h3>My Activity History ({serverActivity?.account_activity.length ?? 0})</h3>
+                        <p className="muted">
+                          Authenticated account, key lifecycle, synchronization, and security audit
+                          history.
+                        </p>
                       </div>
-                      <span
-                        className={`status-tag ${
-                          item.syncStatus === "SYNCED_VERIFIED"
-                            ? "verified"
-                            : item.syncStatus === "REJECTED"
-                            ? "tampered"
-                            : "pending_enrollment"
-                        }`}
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        onClick={() => void loadOnlineData()}
                       >
-                        {item.syncStatus}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
+                        Refresh
+                      </button>
+                    </div>
+                    {!serverActivity || serverActivity.account_activity.length === 0 ? (
+                      <p className="muted">No account or security activity recorded yet.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Event</th>
+                              <th>Description</th>
+                              <th>Associated Document / Key</th>
+                              <th>Status</th>
+                              <th>Timestamp</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {serverActivity.account_activity.map((ev) => {
+                              const info = describeActivityEvent(ev.action, ev.details_json || {});
+                              return (
+                                <tr key={ev.id}>
+                                  <td>
+                                    <div>
+                                      <strong>{info.title}</strong>
+                                    </div>
+                                    <div className="mono small muted">{ev.action}</div>
+                                  </td>
+                                  <td className="small">{info.description}</td>
+                                  <td className="mono small">
+                                    {info.docRef && <div>Doc: {info.docRef}</div>}
+                                    {info.keyRef && (
+                                      <div>
+                                        Key: {info.keyRef} {info.keyVer ? `(${info.keyVer})` : ""}
+                                      </div>
+                                    )}
+                                    {!info.docRef && !info.keyRef && "—"}
+                                  </td>
+                                  <td>
+                                    <span
+                                      className={`badge ${info.statusVal === "ALERT" || info.statusVal === "FAILED"
+                                          ? "revoked"
+                                          : "active"
+                                        }`}
+                                    >
+                                      {info.statusVal}
+                                    </span>
+                                  </td>
+                                  <td>{new Date(ev.created_at).toLocaleString()}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                ),
+              },
+              {
+                id: "receipt_queue",
+                label: `Local Receipt Sync Queue (${receiptQueue.length})`,
+                render: () => (
+                  <section className="card span-full">
+                    <div className="section-head">
+                      <div>
+                        <h3>Local Signed Receipt Sync Queue ({receiptQueue.length})</h3>
+                        <p className="muted">
+                          Pending/Retry: <strong>{queuedCount}</strong> • Synced:{" "}
+                          <strong>{syncedCount}</strong> • Rejected:{" "}
+                          <strong>{rejectedCount}</strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        onClick={() => void handleSyncReceipts(true)}
+                        disabled={syncingReceipts || queuedCount === 0 || !isOnline}
+                      >
+                        {syncingReceipts ? "Syncing..." : `Sync / Retry Now (${queuedCount})`}
+                      </button>
+                    </div>
+                    {syncSummaryMsg && <div className="alert success">{syncSummaryMsg}</div>}
+                    {receiptQueue.length === 0 ? (
+                      <p className="muted">No local receipts queued.</p>
+                    ) : (
+                      <ul className="activity-list">
+                        {receiptQueue.map((item) => (
+                          <li key={item.eventId}>
+                            <div>
+                              <strong>{item.documentCode}</strong> • Seq #
+                              {item.receipt.device_sequence_no} •{" "}
+                              {new Date(item.receipt.event_timestamp).toLocaleString()}
+                              {item.conflictReason && (
+                                <div className="muted">Conflict: {item.conflictReason}</div>
+                              )}
+                            </div>
+                            <span
+                              className={`status-tag ${item.syncStatus === "SYNCED_VERIFIED"
+                                  ? "verified"
+                                  : item.syncStatus === "REJECTED"
+                                    ? "tampered"
+                                    : "pending_enrollment"
+                                }`}
+                            >
+                              {item.syncStatus}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                ),
+              },
+            ]}
+          />
         )}
 
         {activeSection === "decryption" && (
@@ -2013,14 +2417,13 @@ export function RecipientDashboardPage({ user, onUserUpdated }: Props) {
                             {item.key_code
                               ? `${item.key_code} (v${item.key_version ?? 1})`
                               : item.key_version
-                              ? `v${item.key_version}`
-                              : "—"}
+                                ? `v${item.key_version}`
+                                : "—"}
                           </td>
                           <td>
                             <span
-                              className={`status-tag ${
-                                item.decryption_result === "SUCCESS" ? "verified" : "tampered"
-                              }`}
+                              className={`status-tag ${item.decryption_result === "SUCCESS" ? "verified" : "tampered"
+                                }`}
                             >
                               {item.decryption_result}
                             </span>

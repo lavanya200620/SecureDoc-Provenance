@@ -21,9 +21,9 @@ export const offlineAuth = {
       return;
     }
     const record: OfflineSessionRecord = {
-      recipientCode: user.recipient_code.toUpperCase(),
+      recipientCode: (user.recipient_code || "").trim().toUpperCase(),
       userId: user.id,
-      fullName: user.full_name,
+      fullName: user.full_name || "Recipient",
       deviceIdentifier,
       expiresAt: expiresAtIso,
       lastOnlineVerifiedAt: new Date().toISOString(),
@@ -40,7 +40,7 @@ export const offlineAuth = {
     recipientCode: string,
     deviceIdentifier: string
   ): Promise<OfflineUnlockResult> {
-    const normalized = recipientCode.trim().toUpperCase();
+    const normalized = (recipientCode || "").trim().toUpperCase();
     if (!normalized) {
       return { allowed: false, reason: "Recipient ID is required." };
     }
@@ -74,7 +74,7 @@ export const offlineAuth = {
 
   async lockOnLogout(recipientCode: string | null | undefined, clearCache = false): Promise<void> {
     if (!recipientCode) return;
-    const normalized = recipientCode.toUpperCase();
+    const normalized = recipientCode.trim().toUpperCase();
     await offlineStore.lockOfflineSession(normalized);
     if (clearCache) {
       await offlineStore.clearCachedPackagesForRecipient(normalized);

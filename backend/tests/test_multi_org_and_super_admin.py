@@ -40,7 +40,7 @@ def test_organization_registration_isolation_and_super_admin(
             "admin_full_name": "Dr. Meera Nair",
             "admin_username": "meera_admin",
             "email": "meera@carefirst.org",
-            "phone": "+91-9000011111",
+            "phone": "9000011111",
             "password": "MeeraStrongPassword!1",
             "confirm_password": "MeeraStrongPassword!1",
         },

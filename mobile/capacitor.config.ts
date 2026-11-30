@@ -2,7 +2,7 @@
 // Uses the built React + TypeScript bundle from ../frontend/dist.
 const config = {
   appId: "com.maritime.provenanceguard",
-  appName: "Maritime ProvenanceGuard",
+  appName: "ProvenanceGuard",
   webDir: "../frontend/dist",
   server: {
     androidScheme: "https",

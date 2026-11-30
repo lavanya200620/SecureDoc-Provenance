@@ -169,6 +169,7 @@ def recipient_register_public_key(
         is_pop_verified=pop_verified,
         verification_status="PENDING",
         key_status="PENDING_VERIFICATION",
+        assignment_status="PENDING_VERIFICATION",
         is_active=False,
     )
     db.add(new_key)
@@ -261,6 +262,25 @@ def recipient_download_encrypted_artifact(
     return Response(
         content=raw,
         media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/documents/{document_id}/encrypted-report-pdf")
+def recipient_download_encrypted_report_pdf(
+    document_id: str,
+    recipient: User = Depends(require_recipient),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Download the readable ProvenanceGuard Encrypted Data Report (.pdf) for an authorized Recipient."""
+    from app.services.encrypted_report_pdf_service import generate_recipient_encrypted_report_pdf
+
+    filename, pdf_bytes = generate_recipient_encrypted_report_pdf(
+        db, recipient=recipient, document_id=document_id
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

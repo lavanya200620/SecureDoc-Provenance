@@ -15,6 +15,7 @@ from app.api.v1.recipient import router as recipient_router
 from app.api.v1.super_admin import router as super_admin_router
 from app.core.config import settings
 from app.db.base import Base
+from app.db.migrations import run_additive_migrations
 from app.db.session import SessionLocal, engine
 import app.models  # noqa: F401
 from app.services.auth_service import ensure_initial_admin, ensure_super_admin
@@ -24,6 +25,7 @@ from app.services.auth_service import ensure_initial_admin, ensure_super_admin
 async def lifespan(_app: FastAPI):
     settings.validate_production_settings()
     Base.metadata.create_all(bind=engine)
+    run_additive_migrations(engine)
     if settings.initial_admin_password:
         with SessionLocal() as db:
             ensure_initial_admin(

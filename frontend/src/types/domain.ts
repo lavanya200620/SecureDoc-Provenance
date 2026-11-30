@@ -238,6 +238,9 @@ export interface PublicKeyInfo {
   verified_at?: string | null;
   revoked_at: string | null;
   revocation_reason?: string | null;
+  assigned_document_id?: string | null;
+  assigned_at?: string | null;
+  assignment_status?: string;
   created_at: string;
 }
 
@@ -267,6 +270,11 @@ export interface AdminKeyManagementItem {
   compromise_reason?: string | null;
   distribution_count?: number;
   last_distributed_at?: string | null;
+  assigned_document_id?: string | null;
+  assigned_document_code?: string | null;
+  assigned_document_title?: string | null;
+  assigned_at?: string | null;
+  assignment_status?: string;
   created_at: string;
 }
 
@@ -348,6 +356,11 @@ export interface RecipientKeyHistoryItem {
   revocation_reason: string | null;
   compromised_at?: string | null;
   compromise_reason?: string | null;
+  assigned_document_id?: string | null;
+  assigned_document_code?: string | null;
+  assigned_document_title?: string | null;
+  assigned_at?: string | null;
+  assignment_status?: string;
   associated_documents: RecipientKeyDocumentItem[];
 }
 

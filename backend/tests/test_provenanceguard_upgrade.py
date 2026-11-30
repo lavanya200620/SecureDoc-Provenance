@@ -42,7 +42,7 @@ def test_organization_setup_and_admin_profile_update(client: TestClient) -> None
             "full_name": "Dr. Priya Nair",
             "username": "officer_test",
             "email": "priya@apexmed.org",
-            "phone": "+91-9876543210",
+            "phone": "9876543210",
             "organization": "Apex Medical Center",
             "department": "Security Compliance",
             "designation": "Chief Data Officer",
@@ -50,7 +50,7 @@ def test_organization_setup_and_admin_profile_update(client: TestClient) -> None
     )
     assert prof.status_code == 200
     assert prof.json()["full_name"] == "Dr. Priya Nair"
-    assert prof.json()["phone"] == "+91-9876543210"
+    assert prof.json()["phone"] == "9876543210"
     assert prof.json()["designation"] == "Chief Data Officer"
 
     # Password change requires valid current password
@@ -84,7 +84,7 @@ def test_recipient_direct_login_edit_watermarks_and_encrypted_viewer(client: Tes
             "recipient_id": "REC001",
             "full_name": "Alice Verma",
             "email": "alice@example.org",
-            "phone": "555-0101",
+            "phone": "9876500101",
             "department": "Legal",
             "designation": "Counsel",
             "initial_password": "RecipientPassword!1",
@@ -145,7 +145,7 @@ def test_recipient_direct_login_edit_watermarks_and_encrypted_viewer(client: Tes
         json={
             "full_name": "Alice Verma-Updated",
             "email": "alice@example.org",
-            "phone": "555-9999",
+            "phone": "9876509999",
             "department": "Legal",
             "designation": "Senior Counsel",
         },

@@ -170,24 +170,53 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
     assert rep.json()["investigation"]["outcome"] == "MATCH_FOUND"
     assert len(rep.json()["limitations"]) >= 1
 
-    # PNG & JPEG watermarking + investigation also work
+    # PNG & JPEG watermarking + investigation also work (each distinct document gets a fresh key)
     for fname, raw_img in [("chart.png", _make_minimal_png()), ("port.jpg", _make_minimal_jpeg())]:
+        sig_img = Ed25519PrivateKey.generate()
+        enc_img = X25519PrivateKey.generate()
+        sig_img_pub = base64.b64encode(
+            sig_img.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        ).decode("ascii")
+        enc_img_pub = base64.b64encode(
+            enc_img.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        ).decode("ascii")
+        img_priv = base64.b64encode(
+            enc_img.private_bytes(
+                serialization.Encoding.Raw,
+                serialization.PrivateFormat.Raw,
+                serialization.NoEncryption(),
+            )
+        ).decode("ascii")
+        reg_img_key = client.post(
+            "/api/v1/recipient/keys/register",
+            headers=r1_headers,
+            json={"signing_public_key": sig_img_pub, "encryption_public_key": enc_img_pub},
+        )
+        assert reg_img_key.status_code == 201
+        ver_img_key = client.post(
+            f"/api/v1/admin/keys/{reg_img_key.json()['id']}/verify",
+            headers=admin_headers,
+            json={"decision": "VERIFIED"},
+        )
+        assert ver_img_key.status_code == 200
+
         up_img = client.post(
             "/api/v1/admin/documents",
             headers=admin_headers,
             files={"file": (fname, raw_img, "application/octet-stream")},
             data={"title": f"Image {fname}"},
         ).json()
-        client.post(
+        enc_img_resp = client.post(
             f"/api/v1/admin/documents/{up_img['id']}/encrypt",
             headers=admin_headers,
             json={"recipient_ids": [r1_id]},
         )
+        assert enc_img_resp.status_code == 200, enc_img_resp.text
         pkg_img = client.get(
             f"/api/v1/recipient/documents/{up_img['id']}/package", headers=r1_headers
         ).json()
         dec_img = decrypt_document_package_offline(
-            recipient_x25519_private_key_b64=r1_priv,
+            recipient_x25519_private_key_b64=img_priv,
             document_id=pkg_img["document_id"],
             recipient_id=r1_id,
             ephemeral_public_key_b64=pkg_img["envelope"]["ephemeral_public_key"],

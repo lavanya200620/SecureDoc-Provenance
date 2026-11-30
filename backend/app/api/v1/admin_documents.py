@@ -178,3 +178,23 @@ def admin_download_encrypted_data(
         media_type="application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/{document_id}/encrypted-report-pdf")
+def admin_download_encrypted_report_pdf(
+    document_id: str,
+    recipient_id: str | None = Query(default=None),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Download the readable ProvenanceGuard Encrypted Data Report (.pdf) for an authorized Admin."""
+    from app.services.encrypted_report_pdf_service import generate_admin_encrypted_report_pdf
+
+    filename, pdf_bytes = generate_admin_encrypted_report_pdf(
+        db, admin_user=admin_user, document_id=document_id, recipient_id=recipient_id
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

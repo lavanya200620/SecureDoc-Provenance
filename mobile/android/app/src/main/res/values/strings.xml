@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Maritime ProvenanceGuard</string>
-    <string name="title_activity_main">Maritime ProvenanceGuard</string>
+    <string name="app_name">ProvenanceGuard</string>
+    <string name="title_activity_main">ProvenanceGuard</string>
     <string name="package_name">com.maritime.provenanceguard</string>
     <string name="custom_url_scheme">com.maritime.provenanceguard</string>
 </resources>

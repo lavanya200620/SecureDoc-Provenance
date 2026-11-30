@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-
+from app.core.validators import validate_indian_mobile
 from app.schemas.organization import IndustryType
 
 
@@ -29,6 +29,11 @@ class OrganizationRegisterRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=32)
     password: str = Field(min_length=8, max_length=128)
     confirm_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, v: str | None) -> str | None:
+        return validate_indian_mobile(v)
 
 
 class PublicOrganizationOptionOut(BaseModel):
@@ -88,6 +93,11 @@ class AdminProfileUpdateRequest(BaseModel):
     designation: str | None = Field(default=None, max_length=128)
     profile_picture: str | None = Field(default=None, max_length=500000)
 
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, v: str | None) -> str | None:
+        return validate_indian_mobile(v)
+
 
 class RecipientProfileUpdateRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=255)
@@ -96,6 +106,11 @@ class RecipientProfileUpdateRequest(BaseModel):
     department: str | None = Field(default=None, max_length=128)
     designation: str | None = Field(default=None, max_length=128)
     profile_picture: str | None = Field(default=None, max_length=500000)
+
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, v: str | None) -> str | None:
+        return validate_indian_mobile(v)
 
 
 class PasswordChangeRequest(BaseModel):

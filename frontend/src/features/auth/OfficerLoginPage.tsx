@@ -1,5 +1,8 @@
 import { useState, type FormEvent } from "react";
+import { BrandLogo } from "../../components/BrandLogo";
+import { PhoneInput } from "../../components/PhoneInput";
 import { ApiError, authApi } from "../../services/api";
+import { validateIndianPhone } from "../../utils/phoneValidation";
 import type { IndustryType, TokenResponse } from "../../types/domain";
 
 const INDUSTRIES: IndustryType[] = [
@@ -47,6 +50,9 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showSuperPassword, setShowSuperPassword] = useState(false);
 
   async function handleExistingLogin(e: FormEvent) {
     e.preventDefault();
@@ -71,6 +77,11 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
     }
     if (selectedIndustry === "Custom" && !customIndustryName.trim()) {
       setError("Please specify your custom industry name.");
+      return;
+    }
+    const phoneErr = validateIndianPhone(regPhone, false);
+    if (phoneErr) {
+      setError(phoneErr);
       return;
     }
     setLoading(true);
@@ -112,9 +123,19 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
 
   return (
     <section className="auth-card auth-card-wide stack">
-      <div>
-        <div className="auth-badge">Administrator Portal</div>
-        <h2>Admin &amp; Organization Access</h2>
+      <div className="auth-card-top">
+        <button
+          type="button"
+          className="btn small secondary"
+          onClick={() => onNavigate("/")}
+        >
+          &larr; Back
+        </button>
+        <BrandLogo size={48} />
+        <div>
+          <div className="auth-badge">Administrator Portal</div>
+          <h2>Officer &amp; Admin Login</h2>
+        </div>
         <p className="muted">
           Select your industry, sign in to an existing organization, register a new organization, or
           access the Super Admin console.
@@ -192,15 +213,25 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
           </label>
           <label className="field">
             <span>Password</span>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoComplete="current-password"
-            />
+            <div className="password-field-row">
+              <input
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                required
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                className="btn small secondary password-toggle-btn"
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </label>
-          <button type="submit" className="btn primary" disabled={loading}>
+          <button type="submit" className="btn primary btn-full-mobile" disabled={loading}>
             {loading ? "Authenticating..." : "Login to Organization"}
           </button>
         </form>
@@ -295,33 +326,34 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
                 placeholder="admin@organization.org"
               />
             </label>
-            <label className="field">
-              <span>Phone</span>
-              <input
-                type="text"
-                value={regPhone}
-                onChange={(e) => setRegPhone(e.target.value)}
-                placeholder="+91-9876543210"
-              />
-            </label>
+            <PhoneInput label="Phone" value={regPhone} onChange={setRegPhone} />
           </div>
 
           <div className="grid-two">
             <label className="field">
               <span>Password (min 8 characters) *</span>
-              <input
-                type="password"
-                value={regPassword}
-                onChange={(e) => setRegPassword(e.target.value)}
-                minLength={8}
-                required
-                autoComplete="new-password"
-              />
+              <div className="password-field-row">
+                <input
+                  type={showRegPassword ? "text" : "password"}
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                  minLength={8}
+                  required
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="btn small secondary password-toggle-btn"
+                  onClick={() => setShowRegPassword((v) => !v)}
+                >
+                  {showRegPassword ? "Hide" : "Show"}
+                </button>
+              </div>
             </label>
             <label className="field">
               <span>Confirm Password *</span>
               <input
-                type="password"
+                type={showRegPassword ? "text" : "password"}
                 value={regConfirmPassword}
                 onChange={(e) => setRegConfirmPassword(e.target.value)}
                 minLength={8}
@@ -331,7 +363,7 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
             </label>
           </div>
 
-          <button type="submit" className="btn primary" disabled={loading}>
+          <button type="submit" className="btn primary btn-full-mobile" disabled={loading}>
             {loading ? "Registering Organization..." : "Register Organization & Sign In"}
           </button>
         </form>
@@ -356,15 +388,24 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
           </label>
           <label className="field">
             <span>Super Admin Password</span>
-            <input
-              type="password"
-              value={superPassword}
-              onChange={(e) => setSuperPassword(e.target.value)}
-              required
-              autoComplete="current-password"
-            />
+            <div className="password-field-row">
+              <input
+                type={showSuperPassword ? "text" : "password"}
+                value={superPassword}
+                onChange={(e) => setSuperPassword(e.target.value)}
+                required
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                className="btn small secondary password-toggle-btn"
+                onClick={() => setShowSuperPassword((v) => !v)}
+              >
+                {showSuperPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </label>
-          <button type="submit" className="btn primary" disabled={loading}>
+          <button type="submit" className="btn primary btn-full-mobile" disabled={loading}>
             {loading ? "Verifying..." : "Sign In as Super Admin"}
           </button>
         </form>

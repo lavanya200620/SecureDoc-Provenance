@@ -1,7 +1,9 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.validators import validate_indian_mobile
 
 
 class RecipientCreateRequest(BaseModel):
@@ -15,6 +17,11 @@ class RecipientCreateRequest(BaseModel):
     initial_password: str | None = Field(default=None, min_length=8, max_length=128)
     status: Literal["ACTIVE", "INACTIVE", "PENDING_ENROLLMENT"] | None = None
 
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, v: str | None) -> str | None:
+        return validate_indian_mobile(v)
+
 
 class RecipientUpdateRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=255)
@@ -23,6 +30,11 @@ class RecipientUpdateRequest(BaseModel):
     department: str | None = Field(default=None, max_length=128)
     designation: str | None = Field(default=None, max_length=128)
     vessel_or_unit: str | None = Field(default=None, max_length=128)
+
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, v: str | None) -> str | None:
+        return validate_indian_mobile(v)
 
 
 class RecipientResetPasswordRequest(BaseModel):
@@ -78,6 +90,9 @@ class PublicKeyOut(BaseModel):
     verified_at: datetime | None = None
     revoked_at: datetime | None
     revocation_reason: str | None = None
+    assigned_document_id: str | None = None
+    assigned_at: datetime | None = None
+    assignment_status: str = "AVAILABLE"
     created_at: datetime
 
 
@@ -107,6 +122,11 @@ class AdminKeyManagementOut(BaseModel):
     compromise_reason: str | None = None
     distribution_count: int = 0
     last_distributed_at: datetime | None = None
+    assigned_document_id: str | None = None
+    assigned_document_code: str | None = None
+    assigned_document_title: str | None = None
+    assigned_at: datetime | None = None
+    assignment_status: str = "AVAILABLE"
     created_at: datetime
 
 
@@ -206,6 +226,11 @@ class RecipientKeyHistoryItemOut(BaseModel):
     revocation_reason: str | None
     compromised_at: datetime | None = None
     compromise_reason: str | None = None
+    assigned_document_id: str | None = None
+    assigned_document_code: str | None = None
+    assigned_document_title: str | None = None
+    assigned_at: datetime | None = None
+    assignment_status: str = "AVAILABLE"
     associated_documents: list[RecipientKeyDocumentOut] = Field(default_factory=list)
 
 

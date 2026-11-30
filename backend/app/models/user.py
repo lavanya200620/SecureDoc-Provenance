@@ -125,11 +125,44 @@ class UserKey(Base):
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     compromise_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    assigned_document_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    assignment_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="AVAILABLE", index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
 
     user: Mapped["User"] = relationship(back_populates="keys", foreign_keys=[user_id])
+
+
+class KeyDocumentAssignment(Base):
+    """Database-enforced 1:1 mapping guaranteeing each generated key is assigned to at most one document."""
+
+    __tablename__ = "key_document_assignments"
+    __table_args__ = (
+        UniqueConstraint("key_id", name="uq_single_doc_per_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    key_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("user_keys.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    document_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    recipient_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("organization_settings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
 
 
 class RecipientDevice(Base):

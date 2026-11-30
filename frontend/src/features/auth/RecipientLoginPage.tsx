@@ -1,5 +1,12 @@
+import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { ApiError, authApi } from "../../services/api";
+import { BrandLogo } from "../../components/BrandLogo";
+import {
+  ApiError,
+  authApi,
+  getConfiguredMobileServerUrl,
+  setConfiguredMobileServerUrl,
+} from "../../services/api";
 import { getOrCreateDeviceIdentifier } from "../../services/authStorage";
 import { offlineAuth } from "../../services/offlineAuth";
 import type { PublicOrganizationOption, TokenResponse } from "../../types/domain";
@@ -18,6 +25,9 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
 
   const [recipientId, setRecipientId] = useState("");
   const [password, setPassword] = useState("");
+  const [serverUrlInput, setServerUrlInput] = useState(() => getConfiguredMobileServerUrl());
+  const [showServerConfig, setShowServerConfig] = useState(() => Capacitor.isNativePlatform());
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -26,11 +36,13 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
     setOrgError(null);
     try {
       const list = await authApi.listOrganizations();
-      setOrganizations(list);
-      if (list.length > 0 && !orgId) {
-        setOrgId(list[0].id);
+      const safeList = Array.isArray(list) ? list : [];
+      setOrganizations(safeList);
+      if (safeList.length > 0 && !orgId) {
+        setOrgId(safeList[0].id);
       }
     } catch (err) {
+      setOrganizations([]);
       setOrgError(
         err instanceof ApiError
           ? err.message
@@ -98,28 +110,75 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
     });
   }
 
-  const filteredOrgs = organizations.filter((o) => {
+  const safeOrganizations = Array.isArray(organizations) ? organizations : [];
+  const filteredOrgs = safeOrganizations.filter((o) => {
     if (!orgSearch.trim()) return true;
     const q = orgSearch.trim().toLowerCase();
     return (
-      o.organization_name.toLowerCase().includes(q) || o.industry_type.toLowerCase().includes(q)
+      (o.organization_name || "").toLowerCase().includes(q) ||
+      (o.industry_type || "").toLowerCase().includes(q)
     );
   });
 
+  function handleSaveServerUrl() {
+    setConfiguredMobileServerUrl(serverUrlInput);
+    void loadOrgs();
+  }
+
   return (
-    <section className="auth-card">
-      <div className="auth-badge recipient">Authorized Recipient Portal</div>
-      <h2>Recipient Sign In</h2>
-      <p className="muted">
-        Select your organization and sign in with your Admin-assigned Recipient ID and password.
-      </p>
+    <section className="auth-card stack">
+      <div className="auth-card-top">
+        <button
+          type="button"
+          className="btn small secondary"
+          onClick={() => onNavigate("/")}
+        >
+          &larr; Back
+        </button>
+        <BrandLogo size={48} />
+        <div>
+          <div className="auth-badge recipient">Authorized Recipient Portal</div>
+          <h2>Recipient Sign In</h2>
+        </div>
+        <p className="muted">
+          Select your organization and sign in with your Admin-assigned Recipient ID and password.
+        </p>
+      </div>
 
       {orgError && (
-        <div className="alert error">
-          <span>{orgError}</span>{" "}
-          <button type="button" className="btn small secondary" onClick={() => void loadOrgs()}>
-            Retry
-          </button>
+        <div className="alert error stack">
+          <span>{orgError}</span>
+          <div className="inline-actions">
+            <button type="button" className="btn small secondary" onClick={() => void loadOrgs()}>
+              Retry
+            </button>
+            <button
+              type="button"
+              className="btn small secondary"
+              onClick={() => setShowServerConfig((v) => !v)}
+            >
+              {showServerConfig ? "Hide Server URL" : "Configure Server URL"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showServerConfig && (
+        <div className="card stack" style={{ marginBottom: "0.75rem" }}>
+          <label className="field">
+            <span>Backend Server URL (for Mobile / LAN)</span>
+            <input
+              type="url"
+              value={serverUrlInput}
+              onChange={(e) => setServerUrlInput(e.target.value)}
+              placeholder="http://<laptop-lan-ip>:8000"
+            />
+          </label>
+          <div className="inline-actions">
+            <button type="button" className="btn small primary" onClick={handleSaveServerUrl}>
+              Save Server URL &amp; Retry
+            </button>
+          </div>
         </div>
       )}
       {error && <div className="alert error">{error}</div>}
@@ -173,16 +232,26 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
 
         <label className="field">
           <span>Password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            autoComplete="current-password"
-          />
+          <div className="password-field-row">
+            <input
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              required
+              autoComplete="current-password"
+            />
+            <button
+              type="button"
+              className="btn small secondary password-toggle-btn"
+              onClick={() => setShowPassword((v) => !v)}
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
         </label>
 
-        <button type="submit" className="btn primary" disabled={loading}>
+        <button type="submit" className="btn primary btn-full-mobile" disabled={loading}>
           {loading ? "Signing In..." : "Sign In as Recipient"}
         </button>
         <button

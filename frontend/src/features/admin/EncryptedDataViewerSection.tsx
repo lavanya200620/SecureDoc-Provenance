@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, adminApi } from "../../services/api";
+import { downloadService } from "../../services/downloadService";
+import { getStoredUser } from "../../services/authStorage";
 import type { DocumentItem, EncryptedDataViewer } from "../../types/domain";
 
 interface Props {
@@ -12,6 +14,7 @@ export function EncryptedDataViewerSection({ documents }: Props) {
   const [viewer, setViewer] = useState<EncryptedDataViewer | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
@@ -39,23 +42,67 @@ export function EncryptedDataViewerSection({ documents }: Props) {
     if (!viewer) return;
     setDownloading(true);
     setError(null);
+    setDownloadNotice(null);
     try {
       const blob = await adminApi.downloadEncryptedData(
         viewer.document_id,
         selectedRecipientId || undefined
       );
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = viewer.selected_recipient_code
+      const filename = viewer.selected_recipient_code
         ? `${viewer.document_code}-${viewer.selected_recipient_code}.enc`
         : `${viewer.document_code}.enc`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const adminUser = getStoredUser();
+      const saved = await downloadService.saveBlobDownload({
+        ownerKey: adminUser?.id || "ADMIN",
+        roleFolder: "Officer_Admin",
+        categoryFolder: "Encrypted",
+        documentId: viewer.document_id,
+        documentCode: viewer.document_code,
+        documentTitle: viewer.title,
+        filename,
+        mimeType: "application/octet-stream",
+        blob,
+      });
+      setDownloadNotice(
+        `File saved successfully (${saved.filename}). Location: ${saved.storageLocation}`
+      );
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to download encrypted package.");
+      setError(err instanceof Error ? err.message : "Failed to download encrypted package.");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  async function handleDownloadReportPdf() {
+    if (!viewer) return;
+    setDownloading(true);
+    setError(null);
+    setDownloadNotice(null);
+    try {
+      const blob = await adminApi.downloadEncryptedReportPdf(
+        viewer.document_id,
+        selectedRecipientId || undefined
+      );
+      const filename = viewer.selected_recipient_code
+        ? `${viewer.document_code}-${viewer.selected_recipient_code}-encrypted-report.pdf`
+        : `${viewer.document_code}-encrypted-report.pdf`;
+      const adminUser = getStoredUser();
+      const saved = await downloadService.saveBlobDownload({
+        ownerKey: adminUser?.id || "ADMIN",
+        roleFolder: "Officer_Admin",
+        categoryFolder: "Decrypted",
+        documentId: viewer.document_id,
+        documentCode: viewer.document_code,
+        documentTitle: `${viewer.title} (Encrypted Data Report)`,
+        filename,
+        mimeType: "application/pdf",
+        blob,
+      });
+      setDownloadNotice(
+        `Encrypted Data Report PDF saved (${saved.filename}). Location: ${saved.storageLocation}`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download encrypted data report PDF.");
     } finally {
       setDownloading(false);
     }
@@ -91,6 +138,8 @@ export function EncryptedDataViewerSection({ documents }: Props) {
             placeholder="Search by Document ID, title, Key Ref..."
           />
         </div>
+
+        {downloadNotice && <div className="alert success">{downloadNotice}</div>}
 
         <div className="table-wrap">
           <table>
@@ -180,14 +229,24 @@ export function EncryptedDataViewerSection({ documents }: Props) {
                 </select>
               )}
               {viewer.encryption_status === "ENCRYPTED" && (
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={downloading}
-                  onClick={() => void handleDownloadEncrypted()}
-                >
-                  {downloading ? "Downloading..." : "Download Encrypted (.enc)"}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={downloading}
+                    onClick={() => void handleDownloadEncrypted()}
+                  >
+                    {downloading ? "Downloading..." : "Download Encrypted (.enc)"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    disabled={downloading}
+                    onClick={() => void handleDownloadReportPdf()}
+                  >
+                    Download Encrypted Data Report (.pdf)
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -286,6 +345,8 @@ export function EncryptedDataViewerSection({ documents }: Props) {
           {(viewer.envelopes ?? []).length > 0 && (
             <div className="stack">
               <h4>Recipient-Specific Wrapped Key Envelopes (Public Metadata Only)</h4>
+              {downloadNotice && <div className="alert success">{downloadNotice}</div>}
+
               <div className="table-wrap">
                 <table>
                   <thead>

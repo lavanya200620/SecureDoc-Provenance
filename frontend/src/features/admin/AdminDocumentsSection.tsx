@@ -230,7 +230,7 @@ export function AdminDocumentsSection({
                       <span className="muted">{doc.original_filename}</span>
                     </td>
                     <td>
-                      .{doc.file_extension.toUpperCase()} • {formatBytes(doc.file_size_bytes)}
+                      .{(doc.file_extension || "FILE").toUpperCase()} • {formatBytes(doc.file_size_bytes)}
                     </td>
                     <td>
                       <code>{doc.sha256_hash.slice(0, 14)}...</code>

@@ -11,6 +11,7 @@ from app.models.provenance import (
 )
 from app.models.user import (
     AdminLoginHistory,
+    KeyDocumentAssignment,
     KeySecurityIncident,
     RecipientDevice,
     User,
@@ -27,6 +28,7 @@ __all__ = [
     "DocumentDistributionManifest",
     "DocumentKeyEnvelope",
     "DocumentWatermark",
+    "KeyDocumentAssignment",
     "KeySecurityIncident",
     "LeakInvestigation",
     "OrganizationSetting",

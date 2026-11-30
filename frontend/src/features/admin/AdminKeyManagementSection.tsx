@@ -241,7 +241,13 @@ export function AdminKeyManagementSection() {
                   <td>{new Date(k.created_at).toLocaleString()}</td>
                   <td>
                     <div>{k.distribution_count ?? 0} doc(s)</div>
-                    {k.last_distributed_at && (
+                    {k.assigned_document_id && (
+                      <div className="muted small">
+                        Assigned: <span className="mono">{k.assigned_document_code || k.assigned_document_id}</span>
+                        {k.assigned_at ? ` (${new Date(k.assigned_at).toLocaleDateString()})` : ""}
+                      </div>
+                    )}
+                    {!k.assigned_document_id && k.last_distributed_at && (
                       <div className="muted small">
                         Last: {new Date(k.last_distributed_at).toLocaleDateString()}
                       </div>
@@ -263,14 +269,16 @@ export function AdminKeyManagementSection() {
                   <td>
                     <span
                       className={`badge ${
-                        k.key_status === "ACTIVE"
+                        k.assignment_status === "AVAILABLE" && k.key_status === "ACTIVE"
                           ? "active"
-                          : k.key_status === "PENDING_VERIFICATION" || k.key_status === "RETIRED"
-                          ? "pending"
-                          : "revoked"
+                          : k.assignment_status === "ASSIGNED" ||
+                              k.key_status === "PENDING_VERIFICATION" ||
+                              k.key_status === "RETIRED"
+                            ? "pending"
+                            : "revoked"
                       }`}
                     >
-                      {k.key_status}
+                      {k.assignment_status || k.key_status}
                     </span>
                   </td>
                   <td>

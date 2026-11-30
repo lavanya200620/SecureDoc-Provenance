@@ -1,5 +1,9 @@
 import { Capacitor } from "@capacitor/core";
-import { CapacitorSQLite, SQLiteConnection } from "@capacitor-community/sqlite";
+import {
+  CapacitorSQLite,
+  SQLiteConnection,
+  type SQLiteDBConnection,
+} from "@capacitor-community/sqlite";
 import type { DecryptionReceiptCreate, EncryptedDocumentPackage } from "../types/domain";
 
 export interface CachedEncryptedPackageRecord {
@@ -59,8 +63,27 @@ export class CorruptedDownloadError extends Error {
   }
 }
 
+export interface DownloadHistoryRecord {
+  id: string;
+  ownerKey: string;
+  roleFolder: "Officer_Admin" | "Recipient";
+  categoryFolder: "Encrypted" | "Decrypted";
+  documentId: string;
+  documentCode: string;
+  documentTitle: string;
+  filename: string;
+  fileExtension: string;
+  mimeType: string;
+  byteSize: number;
+  storageLocation: string;
+  relativePath: string;
+  nativeUri?: string;
+  status: "SAVED" | "MISSING";
+  downloadedAt: string;
+}
+
 const DB_NAME = "provenance_guard_offline";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORES = [
   "cached_packages",
   "offline_receipts",
@@ -68,6 +91,7 @@ const STORES = [
   "device_sequences",
   "key_vault",
   "sync_meta",
+  "download_history",
 ] as const;
 
 type StoreName = (typeof STORES)[number];
@@ -94,6 +118,9 @@ function openIdb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains("sync_meta")) {
         db.createObjectStore("sync_meta", { keyPath: "metaKey" });
+      }
+      if (!db.objectStoreNames.contains("download_history")) {
+        db.createObjectStore("download_history", { keyPath: "id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -170,14 +197,115 @@ async function idbDelete(store: StoreName, key: string): Promise<void> {
   });
 }
 
-async function getSqliteKvConnection() {
-  const sqlite = new SQLiteConnection(CapacitorSQLite);
-  const conn = await sqlite.createConnection(DB_NAME, false, "no-encryption", 1, false);
-  await conn.open();
-  await conn.execute(
-    "CREATE TABLE IF NOT EXISTS kv_store (store TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY (store, k));"
+let sharedSqliteWrapper: SQLiteConnection | null = null;
+let sharedConn: SQLiteDBConnection | null = null;
+let sharedInitPromise: Promise<SQLiteDBConnection> | null = null;
+let sqliteSchemaReady = false;
+let sqliteOpChain: Promise<unknown> = Promise.resolve();
+
+function getSqliteWrapper(): SQLiteConnection {
+  if (!sharedSqliteWrapper) {
+    sharedSqliteWrapper = new SQLiteConnection(CapacitorSQLite);
+  }
+  return sharedSqliteWrapper;
+}
+
+export function resetSqliteConnectionStateForTests(): void {
+  sharedSqliteWrapper = null;
+  sharedConn = null;
+  sharedInitPromise = null;
+  sqliteSchemaReady = false;
+  sqliteOpChain = Promise.resolve();
+}
+
+export async function getSharedSqliteKvConnection(): Promise<SQLiteDBConnection> {
+  if (sharedConn) {
+    try {
+      const openState = await sharedConn.isDBOpen();
+      if (openState?.result) {
+        return sharedConn;
+      }
+      await sharedConn.open();
+      if (!sqliteSchemaReady) {
+        await sharedConn.execute(
+          "CREATE TABLE IF NOT EXISTS kv_store (store TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY (store, k));"
+        );
+        sqliteSchemaReady = true;
+      }
+      return sharedConn;
+    } catch {
+      // Connection became stale after WebView reload or Android resume; re-acquire cleanly
+      sharedConn = null;
+      sqliteSchemaReady = false;
+    }
+  }
+
+  if (sharedInitPromise) {
+    return sharedInitPromise;
+  }
+
+  sharedInitPromise = (async () => {
+    const sqlite = getSqliteWrapper();
+    try {
+      await sqlite.checkConnectionsConsistency();
+    } catch {
+      // Some platforms/versions return false or throw when no connections exist yet
+    }
+
+    const existsRes = await sqlite.isConnection(DB_NAME, false);
+    const conn = existsRes?.result
+      ? await sqlite.retrieveConnection(DB_NAME, false)
+      : await sqlite.createConnection(DB_NAME, false, "no-encryption", 1, false);
+
+    const isOpen = await conn.isDBOpen();
+    if (!isOpen?.result) {
+      await conn.open();
+    }
+
+    if (!sqliteSchemaReady) {
+      await conn.execute(
+        "CREATE TABLE IF NOT EXISTS kv_store (store TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY (store, k));"
+      );
+      sqliteSchemaReady = true;
+    }
+
+    sharedConn = conn;
+    return conn;
+  })().finally(() => {
+    sharedInitPromise = null;
+  });
+
+  return sharedInitPromise;
+}
+
+function isRecoverableSqliteStateError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes("not opened") ||
+    msg.includes("no such connection") ||
+    msg.includes("does not exist") ||
+    msg.includes("closed")
   );
-  return conn;
+}
+
+async function runWithSharedSqlite<T>(fn: (conn: SQLiteDBConnection) => Promise<T>): Promise<T> {
+  const task = sqliteOpChain.then(async () => {
+    try {
+      const conn = await getSharedSqliteKvConnection();
+      return await fn(conn);
+    } catch (err) {
+      if (isRecoverableSqliteStateError(err)) {
+        sharedConn = null;
+        sqliteSchemaReady = false;
+        const conn = await getSharedSqliteKvConnection();
+        return await fn(conn);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`Offline SQLite error (${DB_NAME}): ${message}`);
+    }
+  });
+  sqliteOpChain = task.catch(() => undefined);
+  return task;
 }
 
 function isNativeSqliteAvailable(): boolean {
@@ -186,60 +314,48 @@ function isNativeSqliteAvailable(): boolean {
 
 async function storePut<T>(store: StoreName, key: string, value: T): Promise<void> {
   if (isNativeSqliteAvailable()) {
-    const conn = await getSqliteKvConnection();
-    try {
+    await runWithSharedSqlite(async (conn) => {
       await conn.run("INSERT OR REPLACE INTO kv_store (store, k, v) VALUES (?, ?, ?)", [
         store,
         key,
         JSON.stringify(value),
       ]);
-      return;
-    } finally {
-      await conn.close();
-    }
+    });
+    return;
   }
   await idbPut(store, value);
 }
 
 async function storeGet<T>(store: StoreName, key: string): Promise<T | undefined> {
   if (isNativeSqliteAvailable()) {
-    const conn = await getSqliteKvConnection();
-    try {
+    return runWithSharedSqlite(async (conn) => {
       const res = await conn.query("SELECT v FROM kv_store WHERE store = ? AND k = ?", [
         store,
         key,
       ]);
       const row = res.values?.[0] as { v: string } | undefined;
       return row ? (JSON.parse(row.v) as T) : undefined;
-    } finally {
-      await conn.close();
-    }
+    });
   }
   return idbGet<T>(store, key);
 }
 
 async function storeGetAll<T>(store: StoreName): Promise<T[]> {
   if (isNativeSqliteAvailable()) {
-    const conn = await getSqliteKvConnection();
-    try {
+    return runWithSharedSqlite(async (conn) => {
       const res = await conn.query("SELECT v FROM kv_store WHERE store = ?", [store]);
       return (res.values ?? []).map((r) => JSON.parse((r as { v: string }).v) as T);
-    } finally {
-      await conn.close();
-    }
+    });
   }
   return idbGetAll<T>(store);
 }
 
 async function storeDelete(store: StoreName, key: string): Promise<void> {
   if (isNativeSqliteAvailable()) {
-    const conn = await getSqliteKvConnection();
-    try {
+    await runWithSharedSqlite(async (conn) => {
       await conn.run("DELETE FROM kv_store WHERE store = ? AND k = ?", [store, key]);
-      return;
-    } finally {
-      await conn.close();
-    }
+    });
+    return;
   }
   await idbDelete(store, key);
 }
@@ -414,5 +530,21 @@ export const offlineStore = {
 
   async deleteKeyVaultEntry(vaultKey: string): Promise<void> {
     await storeDelete("key_vault", vaultKey);
+  },
+
+  async saveDownloadRecord(record: DownloadHistoryRecord): Promise<void> {
+    await storePut("download_history", record.id, record);
+  },
+
+  async listDownloadRecords(ownerKey: string): Promise<DownloadHistoryRecord[]> {
+    const all = await storeGetAll<DownloadHistoryRecord>("download_history");
+    const norm = ownerKey.trim().toUpperCase();
+    return all
+      .filter((r) => r.ownerKey.trim().toUpperCase() === norm)
+      .sort((a, b) => b.downloadedAt.localeCompare(a.downloadedAt));
+  },
+
+  async deleteDownloadRecord(id: string): Promise<void> {
+    await storeDelete("download_history", id);
   },
 };

@@ -157,7 +157,10 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
   const doc = detail.document;
   const activeRecipients = recipients.filter((r) => r.status === "ACTIVE");
   const isEligibleKey = (k: AdminKeyManagementItem) =>
-    k.is_active && k.key_status === "ACTIVE" && k.verification_status === "VERIFIED";
+    k.is_active &&
+    k.key_status === "ACTIVE" &&
+    k.verification_status === "VERIFIED" &&
+    (!k.assigned_document_id || k.assigned_document_id === documentId);
   const eligibleRecipients = activeRecipients.filter((r) =>
     (allKeysByRecipient[r.id] || []).some(isEligibleKey)
   );
@@ -232,7 +235,7 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
           <div>
             <span className="muted">Original Filename & Size:</span>
             <div>
-              {doc.original_filename} (.{doc.file_extension.toUpperCase()} • {doc.file_size_bytes} B)
+              {doc.original_filename} (.{(doc.file_extension || "FILE").toUpperCase()} • {doc.file_size_bytes} B)
             </div>
           </div>
           <div>
@@ -419,7 +422,8 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
                           <td>
                             {eligibleRecKeys.length === 0 ? (
                               <div className="alert error small">
-                                Warning: No ACTIVE &amp; VERIFIED key available for this recipient.
+                                No available (unassigned) ACTIVE &amp; VERIFIED key for this recipient.
+                                Each document requires a dedicated available key.
                               </div>
                             ) : (
                               <div className="stack">
@@ -433,17 +437,20 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
                                   }
                                   aria-label={`Select key version for ${r.full_name}`}
                                 >
-                                  <option value="">-- Select Eligible Key Version --</option>
+                                  <option value="">-- Select Available Key Version --</option>
                                   {recKeys.map((k) => {
                                     const ok = isEligibleKey(k);
+                                    const assignedElsewhere =
+                                      Boolean(k.assigned_document_id) &&
+                                      k.assigned_document_id !== documentId;
+                                    const reason = assignedElsewhere
+                                      ? `ASSIGNED to ${k.assigned_document_code || k.assigned_document_id}${k.assigned_at ? ` (${new Date(k.assigned_at).toLocaleDateString()})` : ""} — cannot reuse`
+                                      : `${k.key_status} / ${k.verification_status} — ineligible`;
                                     return (
                                       <option key={k.id} value={k.id} disabled={!ok}>
                                         {k.key_code} — v{k.key_version} —{" "}
                                         {k.key_fingerprint.slice(0, 12)}... (
-                                        {ok
-                                          ? "ACTIVE / VERIFIED"
-                                          : `${k.key_status} / ${k.verification_status} — ineligible`}
-                                        )
+                                        {ok ? "AVAILABLE / VERIFIED" : reason})
                                       </option>
                                     );
                                   })}
@@ -452,8 +459,9 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
                                   <div className="muted small">
                                     <strong>{chosenKey.key_code}</strong> (v{chosenKey.key_version})
                                     · Org: {chosenKey.organization_name} · Status:{" "}
-                                    {chosenKey.key_status}/{chosenKey.verification_status} ·
-                                    Registered: {new Date(chosenKey.created_at).toLocaleDateString()}
+                                    {chosenKey.assignment_status || chosenKey.key_status}/
+                                    {chosenKey.verification_status} · Registered:{" "}
+                                    {new Date(chosenKey.created_at).toLocaleDateString()}
                                     <div className="mono">FP: {chosenKey.key_fingerprint}</div>
                                   </div>
                                 )}

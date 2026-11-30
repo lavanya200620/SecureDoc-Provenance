@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import type {
   ActivityLogEntry,
   AdminDashboardStats,
@@ -48,7 +49,47 @@ import type {
 } from "../types/domain";
 import { getStoredToken } from "./authStorage";
 
-const API_BASE = "/api/v1";
+const MOBILE_API_URL_STORAGE_KEY = "pg_mobile_api_base_url";
+
+function normalizeApiBase(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  return trimmed.endsWith("/api/v1") ? trimmed : `${trimmed}/api/v1`;
+}
+
+export function getApiBaseUrl(): string {
+  const metaEnv = (import.meta as { env?: Record<string, unknown> }).env;
+  const rawEnvUrl = metaEnv && typeof metaEnv.VITE_API_BASE_URL === "string"
+    ? metaEnv.VITE_API_BASE_URL
+    : "";
+  const envUrl = rawEnvUrl ? normalizeApiBase(rawEnvUrl) : "";
+  if (envUrl) return envUrl;
+
+  if (Capacitor.isNativePlatform()) {
+    const saved =
+      typeof localStorage !== "undefined"
+        ? normalizeApiBase(localStorage.getItem(MOBILE_API_URL_STORAGE_KEY) || "")
+        : "";
+    return saved;
+  }
+
+  return "/api/v1";
+}
+
+export function getConfiguredMobileServerUrl(): string {
+  if (typeof localStorage === "undefined") return "";
+  return localStorage.getItem(MOBILE_API_URL_STORAGE_KEY) || "";
+}
+
+export function setConfiguredMobileServerUrl(url: string): void {
+  if (typeof localStorage === "undefined") return;
+  const trimmed = url.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    localStorage.removeItem(MOBILE_API_URL_STORAGE_KEY);
+  } else {
+    localStorage.setItem(MOBILE_API_URL_STORAGE_KEY, trimmed);
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -59,6 +100,14 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const apiBase = getApiBaseUrl();
+  if (!apiBase) {
+    throw new ApiError(
+      "Backend Server URL is not configured for mobile. Enter your backend URL (e.g. http://<server-ip>:8000) and retry.",
+      0
+    );
+  }
+
   const token = getStoredToken();
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type") && init.body && !(init.body instanceof FormData)) {
@@ -68,26 +117,81 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase}${path}`, {
+      ...init,
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      `Unable to reach backend server (${apiBase}). Verify the server is running and reachable from this device.`,
+      0
+    );
+  }
 
   if (response.status === 204) {
     return undefined as T;
   }
 
-  const data = await response.json().catch(() => ({}));
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
+  if (contentType.includes("text/html")) {
+    throw new ApiError(
+      "Received HTML instead of API JSON. Check that your Backend Server URL points to the FastAPI backend.",
+      response.status || 502
+    );
+  }
+
+  const rawText = await response.text();
+  let data: unknown = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      if (!response.ok) {
+        throw new ApiError(`Request failed (${response.status}).`, response.status);
+      }
+      throw new ApiError("Invalid JSON response received from backend.", 502);
+    }
+  }
+
   if (!response.ok) {
-    const detail = typeof data?.detail === "string" ? data.detail : "Request failed.";
+    const detail =
+      data && typeof data === "object" && "detail" in data && typeof (data as { detail?: unknown }).detail === "string"
+        ? (data as { detail: string }).detail
+        : `Request failed (${response.status}).`;
     throw new ApiError(detail, response.status);
   }
   return data as T;
 }
 
+export function parseOrganizationsPayload(payload: unknown): PublicOrganizationOption[] {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : payload &&
+      typeof payload === "object" &&
+      "organizations" in payload &&
+      Array.isArray((payload as { organizations?: unknown }).organizations)
+    ? (payload as { organizations: unknown[] }).organizations
+    : null;
+
+  if (!rawList) {
+    throw new ApiError("Invalid organizations response format from backend.", 502);
+  }
+
+  return rawList.filter(
+    (item): item is PublicOrganizationOption =>
+      Boolean(item) &&
+      typeof item === "object" &&
+      typeof (item as { id?: unknown }).id === "string" &&
+      typeof (item as { organization_name?: unknown }).organization_name === "string"
+  );
+}
+
 export const authApi = {
-  listOrganizations(): Promise<PublicOrganizationOption[]> {
-    return request<PublicOrganizationOption[]>("/auth/organizations");
+  async listOrganizations(): Promise<PublicOrganizationOption[]> {
+    const raw = await request<unknown>("/auth/organizations");
+    return parseOrganizationsPayload(raw);
   },
   adminLogin(username: string, password: string): Promise<TokenResponse> {
     return request<TokenResponse>("/auth/admin/login", {
@@ -151,6 +255,12 @@ export const authApi = {
   },
   logout(): Promise<void> {
     return request<void>("/auth/logout", { method: "POST" });
+  },
+  logoutWithToken(token: string): Promise<void> {
+    return request<void>("/auth/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
   },
   updateAdminProfile(payload: {
     full_name: string;
@@ -232,11 +342,23 @@ export const adminApi = {
     const token = getStoredToken();
     const qs = recipientId ? `?recipient_id=${encodeURIComponent(recipientId)}` : "";
     const res = await fetch(
-      `${API_BASE}/admin/documents/${encodeURIComponent(documentId)}/encrypted-download${qs}`,
+      `${getApiBaseUrl()}/admin/documents/${encodeURIComponent(documentId)}/encrypted-download${qs}`,
       { headers: token ? { Authorization: `Bearer ${token}` } : {} }
     );
     if (!res.ok) {
       throw new ApiError("Failed to download encrypted data.", res.status);
+    }
+    return res.blob();
+  },
+  async downloadEncryptedReportPdf(documentId: string, recipientId?: string): Promise<Blob> {
+    const token = getStoredToken();
+    const qs = recipientId ? `?recipient_id=${encodeURIComponent(recipientId)}` : "";
+    const res = await fetch(
+      `${getApiBaseUrl()}/admin/documents/${encodeURIComponent(documentId)}/encrypted-report-pdf${qs}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) {
+      throw new ApiError("Failed to download encrypted data report PDF.", res.status);
     }
     return res.blob();
   },
@@ -264,7 +386,7 @@ export const adminApi = {
   async downloadEventReport(eventId: string, format: "pdf" | "csv" | "json"): Promise<Blob> {
     const token = getStoredToken();
     const res = await fetch(
-      `${API_BASE}/admin/reports/events/${encodeURIComponent(eventId)}/export/${format}`,
+      `${getApiBaseUrl()}/admin/reports/events/${encodeURIComponent(eventId)}/export/${format}`,
       { headers: token ? { Authorization: `Bearer ${token}` } : {} }
     );
     if (!res.ok) throw new ApiError("Failed to download event report.", res.status);
@@ -280,7 +402,7 @@ export const adminApi = {
     if (documentId) sp.set("document_id", documentId);
     if (recipientId) sp.set("recipient_id", recipientId);
     const qs = sp.toString() ? `?${sp.toString()}` : "";
-    const res = await fetch(`${API_BASE}/admin/reports/distributions/export/${format}${qs}`, {
+    const res = await fetch(`${getApiBaseUrl()}/admin/reports/distributions/export/${format}${qs}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new ApiError("Failed to download distribution report.", res.status);
@@ -288,7 +410,7 @@ export const adminApi = {
   },
   async downloadAuditHistoryReport(format: "pdf" | "csv" | "json"): Promise<Blob> {
     const token = getStoredToken();
-    const res = await fetch(`${API_BASE}/admin/reports/audit-history/export/${format}`, {
+    const res = await fetch(`${getApiBaseUrl()}/admin/reports/audit-history/export/${format}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new ApiError("Failed to download audit history report.", res.status);
@@ -296,7 +418,7 @@ export const adminApi = {
   },
   async downloadKeyLifecycleReport(format: "pdf" | "csv" | "json"): Promise<Blob> {
     const token = getStoredToken();
-    const res = await fetch(`${API_BASE}/admin/reports/key-lifecycle/export/${format}`, {
+    const res = await fetch(`${getApiBaseUrl()}/admin/reports/key-lifecycle/export/${format}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new ApiError("Failed to download key lifecycle report.", res.status);
@@ -304,7 +426,7 @@ export const adminApi = {
   },
   async downloadKeyIncidentsReport(format: "pdf" | "csv" | "json"): Promise<Blob> {
     const token = getStoredToken();
-    const res = await fetch(`${API_BASE}/admin/reports/key-incidents/export/${format}`, {
+    const res = await fetch(`${getApiBaseUrl()}/admin/reports/key-incidents/export/${format}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new ApiError("Failed to download key incidents report.", res.status);
@@ -510,7 +632,7 @@ export const adminApi = {
   async downloadReportExport(reportId: string, format: "json" | "csv" | "pdf"): Promise<Blob> {
     const token = getStoredToken();
     const res = await fetch(
-      `${API_BASE}/admin/reports/${encodeURIComponent(reportId)}/export/${format}`,
+      `${getApiBaseUrl()}/admin/reports/${encodeURIComponent(reportId)}/export/${format}`,
       { headers: token ? { Authorization: `Bearer ${token}` } : {} }
     );
     if (!res.ok) {
@@ -559,11 +681,22 @@ export const recipientApi = {
   async downloadEncryptedArtifact(documentId: string): Promise<Blob> {
     const token = getStoredToken();
     const res = await fetch(
-      `${API_BASE}/recipient/documents/${encodeURIComponent(documentId)}/encrypted-download`,
+      `${getApiBaseUrl()}/recipient/documents/${encodeURIComponent(documentId)}/encrypted-download`,
       { headers: token ? { Authorization: `Bearer ${token}` } : {} }
     );
     if (!res.ok) {
       throw new ApiError("Failed to download encrypted document artifact.", res.status);
+    }
+    return res.blob();
+  },
+  async downloadEncryptedReportPdf(documentId: string): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(
+      `${getApiBaseUrl()}/recipient/documents/${encodeURIComponent(documentId)}/encrypted-report-pdf`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) {
+      throw new ApiError("Failed to download encrypted data report PDF.", res.status);
     }
     return res.blob();
   },

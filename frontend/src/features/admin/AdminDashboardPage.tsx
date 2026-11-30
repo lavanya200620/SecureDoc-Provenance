@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { DownloadsManagerSection } from "../../components/DownloadsManagerSection";
+import { MobileSubsectionPager } from "../../components/MobileSubsectionPager";
+import { PhoneInput } from "../../components/PhoneInput";
 import { ProfileSettingsSection } from "../../components/ProfileSettingsSection";
 import { adminApi, ApiError } from "../../services/api";
+import { downloadService } from "../../services/downloadService";
+import { validateIndianPhone } from "../../utils/phoneValidation";
 import type {
   ActivityLogEntry,
   AdminDashboardStats,
@@ -16,6 +21,7 @@ import { AdminKeyManagementSection } from "./AdminKeyManagementSection";
 import { CryptographicActivitySection } from "./CryptographicActivitySection";
 import { DistributionHistorySection } from "./DistributionHistorySection";
 import { EncryptedDataViewerSection } from "./EncryptedDataViewerSection";
+import { EncryptionDemoSection } from "./EncryptionDemoSection";
 import { IndustrySetupPage } from "./IndustrySetupPage";
 import { LeakInvestigationSection } from "./LeakInvestigationSection";
 import { LedgerSection } from "./LedgerSection";
@@ -27,6 +33,7 @@ interface Props {
   initialSection?: AdminSectionId;
   onUserUpdated: (updated: AuthenticatedUser) => void;
   onOpenDocument: (documentId: string) => void;
+  onSignOut?: () => void;
 }
 
 type AdminSectionId =
@@ -34,6 +41,7 @@ type AdminSectionId =
   | "documents"
   | "distributions"
   | "encryption"
+  | "crypto_demo"
   | "hash_ledger"
   | "recipients"
   | "keys"
@@ -41,6 +49,7 @@ type AdminSectionId =
   | "verification"
   | "investigations"
   | "reports"
+  | "downloads"
   | "activity"
   | "industry"
   | "profile";
@@ -50,6 +59,7 @@ const MAIN_NAV_ITEMS: Array<{ id: AdminSectionId; label: string }> = [
   { id: "documents", label: "Documents & Upload" },
   { id: "distributions", label: "Distribution History" },
   { id: "encryption", label: "Encrypted Data Viewer" },
+  { id: "crypto_demo", label: "Encryption & Decryption Demo" },
   { id: "hash_ledger", label: "Hash Board & Ledger" },
   { id: "recipients", label: "Recipient Management" },
   { id: "keys", label: "Recipient Public Keys" },
@@ -57,6 +67,7 @@ const MAIN_NAV_ITEMS: Array<{ id: AdminSectionId; label: string }> = [
   { id: "verification", label: "Document Verification" },
   { id: "investigations", label: "Leak Investigation" },
   { id: "reports", label: "Evidence & Reports" },
+  { id: "downloads", label: "Downloads" },
   { id: "activity", label: "Activity History" },
   { id: "industry", label: "Industry & Organization" },
 ];
@@ -93,8 +104,18 @@ export function AdminDashboardPage({
   initialSection = "dashboard",
   onUserUpdated,
   onOpenDocument,
+  onSignOut,
 }: Props) {
-  const [activeSection, setActiveSection] = useState<AdminSectionId>(initialSection);
+  const [activeSection, setActiveSection] = useState<AdminSectionId>(() => {
+    try {
+      const saved = sessionStorage.getItem("pg_admin_section") as AdminSectionId | null;
+      return saved || initialSection;
+    } catch {
+      return initialSection;
+    }
+  });
+  const [sectionHistory, setSectionHistory] = useState<AdminSectionId[]>([]);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [orgSettings, setOrgSettings] = useState<OrganizationSetting | null>(null);
   const [showInitialSetup, setShowInitialSetup] = useState(false);
 
@@ -185,8 +206,46 @@ export function AdminDashboardPage({
     void loadDashboard();
   }, [loadDashboard]);
 
+  useEffect(() => {
+    const onCloseOverlay = (e: Event) => {
+      if (mobileNavOpen) {
+        setMobileNavOpen(false);
+        e.preventDefault();
+        return;
+      }
+      if (sectionHistory.length > 0) {
+        const prev = sectionHistory[sectionHistory.length - 1];
+        setSectionHistory((h) => h.slice(0, -1));
+        setActiveSection(prev);
+        try {
+          sessionStorage.setItem("pg_admin_section", prev);
+        } catch {
+          // Ignore
+        }
+        e.preventDefault();
+        return;
+      }
+      if (activeSection !== "dashboard") {
+        setActiveSection("dashboard");
+        try {
+          sessionStorage.setItem("pg_admin_section", "dashboard");
+        } catch {
+          // Ignore
+        }
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("pg-close-overlay", onCloseOverlay);
+    return () => window.removeEventListener("pg-close-overlay", onCloseOverlay);
+  }, [activeSection, mobileNavOpen, sectionHistory]);
+
   async function handleCreateRecipient(e: FormEvent) {
     e.preventDefault();
+    const phoneErr = validateIndianPhone(phone, false);
+    if (phoneErr) {
+      setError(phoneErr);
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setNotice(null);
@@ -256,6 +315,11 @@ export function AdminDashboardPage({
   async function handleSaveEditRecipient(e: FormEvent) {
     e.preventDefault();
     if (!editingRecipient) return;
+    const phoneErr = validateIndianPhone(editPhone, false);
+    if (phoneErr) {
+      setError(phoneErr);
+      return;
+    }
     setError(null);
     setNotice(null);
     try {
@@ -348,11 +412,68 @@ export function AdminDashboardPage({
       ? orgSettings.custom_industry_name || "Custom"
       : orgSettings?.industry_type || "Corporate";
 
+  const activeNavLabel =
+    MAIN_NAV_ITEMS.find((item) => item.id === activeSection)?.label ||
+    (activeSection === "profile" ? "Profile & Settings" : "Dashboard");
+
+  function selectAdminSection(id: AdminSectionId) {
+    if (id !== activeSection) {
+      setSectionHistory((prev) => [...prev, activeSection]);
+    }
+    setActiveSection(id);
+    try {
+      sessionStorage.setItem("pg_admin_section", id);
+    } catch {
+      // Ignore
+    }
+    setMobileNavOpen(false);
+  }
+
   return (
     <div className="admin-layout">
-      <aside className="admin-sidebar card">
+      <div className="mobile-dash-bar">
+        <button
+          type="button"
+          className="hamburger-btn"
+          aria-label="Open navigation menu"
+          aria-expanded={mobileNavOpen}
+          onClick={() => setMobileNavOpen(true)}
+        >
+          <span />
+          <span />
+          <span />
+        </button>
+        <div className="mobile-dash-title">{activeNavLabel}</div>
+        <button
+          type="button"
+          className="btn small secondary"
+          onClick={() => selectAdminSection("profile")}
+        >
+          Profile
+        </button>
+      </div>
+
+      {mobileNavOpen && (
+        <div
+          className="mobile-drawer-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      <aside className={`admin-sidebar card ${mobileNavOpen ? "drawer-open" : ""}`}>
         <div className="sidebar-header">
-          <div className="sidebar-org">{orgSettings?.organization_name || "ProvenanceGuard"}</div>
+          <div className="sidebar-top-row">
+            <div className="sidebar-org">{orgSettings?.organization_name || "ProvenanceGuard"}</div>
+            <button
+              type="button"
+              className="mobile-drawer-close"
+              aria-label="Close navigation menu"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              &times;
+            </button>
+          </div>
           <div className="sidebar-industry">{activeIndustryLabel} Workspace</div>
           <div className="muted small">
             {user.full_name} ({user.username})
@@ -365,7 +486,7 @@ export function AdminDashboardPage({
               key={item.id}
               type="button"
               className={`sidebar-link ${activeSection === item.id ? "active" : ""}`}
-              onClick={() => setActiveSection(item.id)}
+              onClick={() => selectAdminSection(item.id)}
             >
               {item.label}
             </button>
@@ -376,10 +497,22 @@ export function AdminDashboardPage({
           <button
             type="button"
             className={`sidebar-link ${activeSection === "profile" ? "active" : ""}`}
-            onClick={() => setActiveSection("profile")}
+            onClick={() => selectAdminSection("profile")}
           >
             Profile &amp; Settings
           </button>
+          {onSignOut && (
+            <button
+              type="button"
+              className="sidebar-link danger-link"
+              onClick={() => {
+                setMobileNavOpen(false);
+                onSignOut();
+              }}
+            >
+              Sign Out
+            </button>
+          )}
         </div>
       </aside>
 
@@ -399,104 +532,121 @@ export function AdminDashboardPage({
         {notice && <div className="alert success">{notice}</div>}
 
         {activeSection === "dashboard" && stats && (
-          <>
-            <section className="card">
-              <div className="section-header">
-                <div>
-                  <h2>{orgSettings?.organization_name || "ProvenanceGuard"} — Admin Overview</h2>
-                  <p className="muted">
-                    Industry: <strong>{activeIndustryLabel}</strong> &bull; Real-time security,
-                    encryption, watermarking, and provenance metrics.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn secondary"
-                  onClick={() => setActiveSection("industry")}
-                >
-                  Configure Industry
-                </button>
-              </div>
+          <MobileSubsectionPager
+            storageKey="pg_admin_sub_dashboard"
+            items={[
+              {
+                id: "overview_kpis",
+                label: "Overview & KPIs",
+                render: () => (
+                  <section className="card">
+                    <div className="section-header">
+                      <div>
+                        <h2>{orgSettings?.organization_name || "ProvenanceGuard"} — Admin Overview</h2>
+                        <p className="muted">
+                          Industry: <strong>{activeIndustryLabel}</strong> &bull; Real-time security,
+                          encryption, watermarking, and provenance metrics.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        onClick={() => selectAdminSection("industry")}
+                      >
+                        Configure Industry
+                      </button>
+                    </div>
 
-              <div className="stats-grid">
-                <div className="stat-box">
-                  <div className="stat-label">Total Documents</div>
-                  <div className="stat-value">{stats.total_documents}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">Encrypted Files</div>
-                  <div className="stat-value">{stats.encrypted_documents}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">Active Recipients</div>
-                  <div className="stat-value">
-                    {stats.active_recipients} / {stats.total_recipients}
-                  </div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">Unique Watermarks</div>
-                  <div className="stat-value">{stats.total_watermarks}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">Signed Receipts</div>
-                  <div className="stat-value">{stats.total_receipts}</div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">Ledger Blocks</div>
-                  <div className="stat-value">{stats.total_ledger_blocks}</div>
-                </div>
-              </div>
-            </section>
-
-            <div className="two-col">
-              <section className="card stack">
-                <h3>Security &amp; Encryption Coverage</h3>
-                <BarMetric
-                  label="Encrypted Documents (AES-256-GCM)"
-                  value={stats.encrypted_documents}
-                  total={stats.total_documents}
-                  tone="blue"
-                />
-                <BarMetric
-                  label="Integrity Verified"
-                  value={stats.verified_documents}
-                  total={stats.total_documents}
-                  tone="green"
-                />
-                <BarMetric
-                  label="Embedded Watermarks"
-                  value={stats.embedded_watermarks}
-                  total={stats.total_watermarks}
-                  tone="blue"
-                />
-                <BarMetric
-                  label="Tampered / Missing Alerts"
-                  value={stats.tampered_documents}
-                  total={stats.total_documents}
-                  tone="red"
-                />
-              </section>
-
-              <section className="card stack">
-                <h3>Documents by {activeIndustryLabel} Category</h3>
-                {stats.documents_by_category.length === 0 ? (
-                  <p className="muted">
-                    No documents uploaded yet. Upload documents to view category distribution.
-                  </p>
-                ) : (
-                  stats.documents_by_category.map((c) => (
+                    <div className="stats-grid">
+                      <div className="stat-box">
+                        <div className="stat-label">Total Documents</div>
+                        <div className="stat-value">{stats.total_documents}</div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">Encrypted Files</div>
+                        <div className="stat-value">{stats.encrypted_documents}</div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">Active Recipients</div>
+                        <div className="stat-value">
+                          {stats.active_recipients} / {stats.total_recipients}
+                        </div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">Unique Watermarks</div>
+                        <div className="stat-value">{stats.total_watermarks}</div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">Signed Receipts</div>
+                        <div className="stat-value">{stats.total_receipts}</div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">Ledger Blocks</div>
+                        <div className="stat-value">{stats.total_ledger_blocks}</div>
+                      </div>
+                    </div>
+                  </section>
+                ),
+              },
+              {
+                id: "security_coverage",
+                label: "Security & Encryption Coverage",
+                render: () => (
+                  <section className="card stack">
+                    <h3>Security &amp; Encryption Coverage</h3>
                     <BarMetric
-                      key={c.category}
-                      label={c.category}
-                      value={c.count}
+                      label="Encrypted Documents (AES-256-GCM)"
+                      value={stats.encrypted_documents}
                       total={stats.total_documents}
                       tone="blue"
                     />
-                  ))
-                )}
-              </section>
-            </div>
-          </>
+                    <BarMetric
+                      label="Integrity Verified"
+                      value={stats.verified_documents}
+                      total={stats.total_documents}
+                      tone="green"
+                    />
+                    <BarMetric
+                      label="Embedded Watermarks"
+                      value={stats.embedded_watermarks}
+                      total={stats.total_watermarks}
+                      tone="blue"
+                    />
+                    <BarMetric
+                      label="Tampered / Missing Alerts"
+                      value={stats.tampered_documents}
+                      total={stats.total_documents}
+                      tone="red"
+                    />
+                  </section>
+                ),
+              },
+              {
+                id: "category_breakdown",
+                label: `Documents by ${activeIndustryLabel} Category`,
+                render: () => (
+                  <section className="card stack">
+                    <h3>Documents by {activeIndustryLabel} Category</h3>
+                    {stats.documents_by_category.length === 0 ? (
+                      <p className="muted">
+                        No documents uploaded yet. Upload documents to view category distribution.
+                      </p>
+                    ) : (
+                      stats.documents_by_category.map((c) => (
+                        <BarMetric
+                          key={c.category}
+                          label={c.category}
+                          value={c.count}
+                          total={stats.total_documents}
+                          tone="blue"
+                        />
+                      ))
+                    )}
+                  </section>
+                ),
+              },
+            ]}
+          />
         )}
 
         {activeSection === "documents" && (
@@ -514,77 +664,130 @@ export function AdminDashboardPage({
           <EncryptedDataViewerSection documents={documents} />
         )}
 
+        {activeSection === "crypto_demo" && (
+          <EncryptionDemoSection documents={documents} />
+        )}
+
+        {activeSection === "downloads" && (
+          <DownloadsManagerSection
+            ownerKey={user.id}
+            roleFolder="Officer_Admin"
+            title="Officer / Admin Downloads"
+            subtitle="Encrypted and decrypted files saved under Download/ProvenanceGuard/Officer_Admin/."
+            onOpenEncrypted={(rec) => onOpenDocument(rec.documentId)}
+            onDownloadAgain={async (rec) => {
+              if (rec.categoryFolder === "Encrypted") {
+                const blob = await adminApi.downloadEncryptedData(rec.documentId);
+                await downloadService.saveBlobDownload({
+                  ownerKey: user.id,
+                  roleFolder: "Officer_Admin",
+                  categoryFolder: "Encrypted",
+                  documentId: rec.documentId,
+                  documentCode: rec.documentCode,
+                  documentTitle: rec.documentTitle,
+                  filename: rec.filename,
+                  mimeType: rec.mimeType,
+                  blob,
+                });
+              } else {
+                throw new Error(
+                  "Decrypted files must be re-exported explicitly from the document workflow."
+                );
+              }
+            }}
+          />
+        )}
+
         {activeSection === "hash_ledger" && (
-          <div className="stack">
-            <section className="card stack">
-              <h3>Document SHA-256 Hash Board</h3>
-              <p className="muted">
-                Compare stored SHA-256 digests and encrypted file hashes for every protected
-                document.
-              </p>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Document ID</th>
-                      <th>Title</th>
-                      <th>Category</th>
-                      <th>Original SHA-256</th>
-                      <th>Encrypted SHA-256</th>
-                      <th>Status</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {documents.map((d) => (
-                      <tr key={d.id}>
-                        <td className="mono">{d.document_code}</td>
-                        <td>{d.title}</td>
-                        <td>{d.category || d.document_type}</td>
-                        <td className="mono small">{d.sha256_hash.slice(0, 18)}...</td>
-                        <td className="mono small">
-                          {d.encrypted_sha256_hash
-                            ? `${d.encrypted_sha256_hash.slice(0, 18)}...`
-                            : "Not Encrypted"}
-                        </td>
-                        <td>
-                          <span
-                            className={`badge ${
-                              d.last_verification_status === "VERIFIED" ? "active" : "pending"
-                            }`}
-                          >
-                            {d.last_verification_status}
-                          </span>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            onClick={() => void handleQuickVerify(d.id)}
-                          >
-                            Verify Hash
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                    {documents.length === 0 && (
-                      <tr>
-                        <td colSpan={7} className="muted">
-                          No documents registered yet.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-            <LedgerSection />
-          </div>
+          <MobileSubsectionPager
+            storageKey="pg_admin_sub_hash"
+            items={[
+              {
+                id: "hash_board",
+                label: "Document SHA-256 Hash Board",
+                render: () => (
+                  <section className="card stack">
+                    <h3>Document SHA-256 Hash Board</h3>
+                    <p className="muted">
+                      Compare stored SHA-256 digests and encrypted file hashes for every protected
+                      document.
+                    </p>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Document ID</th>
+                            <th>Title</th>
+                            <th>Category</th>
+                            <th>Original SHA-256</th>
+                            <th>Encrypted SHA-256</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {documents.map((d) => (
+                            <tr key={d.id}>
+                              <td className="mono">{d.document_code}</td>
+                              <td>{d.title}</td>
+                              <td>{d.category || d.document_type}</td>
+                              <td className="mono small">{d.sha256_hash.slice(0, 18)}...</td>
+                              <td className="mono small">
+                                {d.encrypted_sha256_hash
+                                  ? `${d.encrypted_sha256_hash.slice(0, 18)}...`
+                                  : "Not Encrypted"}
+                              </td>
+                              <td>
+                                <span
+                                  className={`badge ${
+                                    d.last_verification_status === "VERIFIED" ? "active" : "pending"
+                                  }`}
+                                >
+                                  {d.last_verification_status}
+                                </span>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn small secondary"
+                                  onClick={() => void handleQuickVerify(d.id)}
+                                >
+                                  Verify Hash
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {documents.length === 0 && (
+                            <tr>
+                              <td colSpan={7} className="muted">
+                                No documents registered yet.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                ),
+              },
+              {
+                id: "ledger_blocks",
+                label: "Immutable Hash-Chain Ledger",
+                render: () => <LedgerSection />,
+              },
+            ]}
+          />
         )}
 
         {activeSection === "recipients" && (
-          <div className="stack">
-            <section className="card">
+          <MobileSubsectionPager
+            storageKey="pg_admin_sub_recipients"
+            items={[
+              {
+                id: "create_recipient",
+                label: "Create Recipient Account",
+                render: () => (
+                  <section className="card">
               <h3>Create Recipient Account</h3>
               <p className="muted">
                 Only Admin can create recipient accounts. Assign a unique Recipient ID and initial
@@ -640,15 +843,7 @@ export function AdminDashboardPage({
                       placeholder="recipient@organization.org"
                     />
                   </label>
-                  <label className="field">
-                    <span>Phone</span>
-                    <input
-                      type="text"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+1-555-0100"
-                    />
-                  </label>
+                  <PhoneInput label="Phone" value={phone} onChange={setPhone} />
                 </div>
 
                 <div className="grid-two">
@@ -705,7 +900,13 @@ export function AdminDashboardPage({
                 </button>
               </form>
             </section>
-
+                ),
+              },
+              {
+                id: "recipient_directory",
+                label: `Recipient Directory (${filteredRecipients.length})`,
+                render: () => (
+                  <div className="stack">
             <section className="card stack">
               <div className="section-header">
                 <h3>Recipient Directory ({filteredRecipients.length})</h3>
@@ -864,14 +1065,7 @@ export function AdminDashboardPage({
                       onChange={(e) => setEditEmail(e.target.value)}
                     />
                   </label>
-                  <label className="field">
-                    <span>Phone</span>
-                    <input
-                      type="text"
-                      value={editPhone}
-                      onChange={(e) => setEditPhone(e.target.value)}
-                    />
-                  </label>
+                  <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} />
                   <label className="field">
                     <span>Department</span>
                     <input
@@ -952,7 +1146,11 @@ export function AdminDashboardPage({
                 </div>
               </section>
             )}
-          </div>
+                  </div>
+                ),
+              },
+            ]}
+          />
         )}
 
         {activeSection === "keys" && <AdminKeyManagementSection />}

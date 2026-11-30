@@ -511,6 +511,18 @@ def list_recent_activity(
     return [ActivityLogOut.model_validate(r) for r in rows]
 
 
+def _resolve_key_assignment_status(key: UserKey) -> str:
+    if key.verification_status == "PENDING":
+        return "PENDING_VERIFICATION"
+    if key.assigned_document_id:
+        return "ASSIGNED"
+    if key.key_status in ("REVOKED", "COMPROMISED", "RETIRED"):
+        return key.key_status
+    if not key.is_active:
+        return "REVOKED"
+    return "AVAILABLE"
+
+
 def _to_admin_key_out(
     db: Session, key: UserKey, recipient: User, org_name: str
 ) -> AdminKeyManagementOut:
@@ -520,6 +532,11 @@ def _to_admin_key_out(
             func.max(DocumentDistribution.distributed_at),
         ).where(DocumentDistribution.key_id == key.id)
     ).one()
+    assigned_doc = (
+        db.scalar(select(Document).where(Document.id == key.assigned_document_id))
+        if key.assigned_document_id
+        else None
+    )
     return AdminKeyManagementOut(
         id=key.id,
         key_code=key.key_code or f"KEY-{key.id[:8].upper()}",
@@ -546,6 +563,11 @@ def _to_admin_key_out(
         compromise_reason=key.compromise_reason,
         distribution_count=int(dist_count or 0),
         last_distributed_at=last_dist,
+        assigned_document_id=key.assigned_document_id,
+        assigned_document_code=assigned_doc.document_code if assigned_doc else None,
+        assigned_document_title=assigned_doc.title if assigned_doc else None,
+        assigned_at=key.assigned_at,
+        assignment_status=_resolve_key_assignment_status(key),
         created_at=key.created_at,
     )
 
@@ -1162,6 +1184,11 @@ def get_recipient_key_history(
             )
             for dist, doc in dist_rows
         ]
+        assigned_doc = (
+            db.scalar(select(Document).where(Document.id == k.assigned_document_id))
+            if k.assigned_document_id
+            else None
+        )
         result.append(
             RecipientKeyHistoryItemOut(
                 id=k.id,
@@ -1181,6 +1208,11 @@ def get_recipient_key_history(
                 revocation_reason=k.revocation_reason,
                 compromised_at=k.compromised_at,
                 compromise_reason=k.compromise_reason,
+                assigned_document_id=k.assigned_document_id,
+                assigned_document_code=assigned_doc.document_code if assigned_doc else None,
+                assigned_document_title=assigned_doc.title if assigned_doc else None,
+                assigned_at=k.assigned_at,
+                assignment_status=_resolve_key_assignment_status(k),
                 associated_documents=docs,
             )
         )

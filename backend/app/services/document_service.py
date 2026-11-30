@@ -10,7 +10,8 @@ import uuid
 import zipfile
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -23,7 +24,7 @@ from app.models.provenance import (
     LeakInvestigation,
     ProvenanceLedgerBlock,
 )
-from app.models.user import RecipientDevice, User, UserKey
+from app.models.user import KeyDocumentAssignment, RecipientDevice, User, UserKey
 from app.schemas.document import (
     AdminDashboardStatsOut,
     CategoryCountOut,
@@ -795,19 +796,50 @@ def encrypt_and_distribute_document(
                     (rec, status.HTTP_409_CONFLICT, f"Key fingerprint mismatch for '{rec.recipient_code}'.")
                 )
                 continue
+            existing_kda = db.scalar(
+                select(KeyDocumentAssignment).where(KeyDocumentAssignment.key_id == candidate_key.id)
+            )
+            if (
+                (candidate_key.assigned_document_id is not None and candidate_key.assigned_document_id != doc.id)
+                or (existing_kda is not None and existing_kda.document_id != doc.id)
+            ):
+                failed_targets.append(
+                    (
+                        rec,
+                        status.HTTP_409_CONFLICT,
+                        "This encryption key is already assigned to another document. Generate or select a new available key.",
+                    )
+                )
+                continue
             active_key = candidate_key
         else:
-            active_key = db.scalar(
+            existing_same_doc = db.scalar(
                 select(UserKey)
+                .join(KeyDocumentAssignment, KeyDocumentAssignment.key_id == UserKey.id)
                 .where(
-                    UserKey.user_id == rec.id,
+                    KeyDocumentAssignment.document_id == doc.id,
+                    KeyDocumentAssignment.recipient_id == rec.id,
                     UserKey.is_active.is_(True),
                     UserKey.key_status == "ACTIVE",
                     UserKey.verification_status == "VERIFIED",
                 )
-                .order_by(UserKey.key_version.desc(), UserKey.created_at.desc())
                 .limit(1)
             )
+            if existing_same_doc is not None:
+                active_key = existing_same_doc
+            else:
+                active_key = db.scalar(
+                    select(UserKey)
+                    .where(
+                        UserKey.user_id == rec.id,
+                        UserKey.is_active.is_(True),
+                        UserKey.key_status == "ACTIVE",
+                        UserKey.verification_status == "VERIFIED",
+                        UserKey.assigned_document_id.is_(None),
+                    )
+                    .order_by(UserKey.key_version.desc(), UserKey.created_at.desc())
+                    .limit(1)
+                )
         if active_key is None:
             failed_targets.append(
                 (
@@ -993,6 +1025,57 @@ def encrypt_and_distribute_document(
                         ),
                         verification_status="NOT_APPLICABLE",
                     )
+                )
+
+            assign_now = _utc_now()
+            updated_rows = db.execute(
+                update(UserKey)
+                .where(
+                    UserKey.id == active_key.id,
+                    or_(
+                        UserKey.assigned_document_id.is_(None),
+                        UserKey.assigned_document_id == doc.id,
+                    ),
+                )
+                .values(
+                    assigned_document_id=doc.id,
+                    assigned_at=assign_now,
+                    assignment_status="ASSIGNED",
+                )
+            ).rowcount
+            if not updated_rows:
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This encryption key is already assigned to another document. Generate or select a new available key.",
+                )
+
+            existing_kda = db.scalar(
+                select(KeyDocumentAssignment).where(KeyDocumentAssignment.key_id == active_key.id)
+            )
+            if existing_kda is None:
+                try:
+                    db.add(
+                        KeyDocumentAssignment(
+                            key_id=active_key.id,
+                            document_id=doc.id,
+                            recipient_id=rec.id,
+                            organization_id=doc.organization_id or admin_user.organization_id,
+                            assigned_at=assign_now,
+                        )
+                    )
+                    db.flush()
+                except IntegrityError as exc:
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="This encryption key is already assigned to another document. Generate or select a new available key.",
+                    ) from exc
+            elif existing_kda.document_id != doc.id:
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This encryption key is already assigned to another document. Generate or select a new available key.",
                 )
 
             env = DocumentKeyEnvelope(
