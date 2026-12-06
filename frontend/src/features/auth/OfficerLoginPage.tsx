@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
 import { PhoneInput } from "../../components/PhoneInput";
 import { ApiError, authApi } from "../../services/api";
+import { offlineEngine } from "../../services/offlineEngine";
 import { validateIndianPhone } from "../../utils/phoneValidation";
 import type { IndustryType, TokenResponse } from "../../types/domain";
 
@@ -22,12 +23,13 @@ type AdminAuthMode = "existing" | "register" | "super_admin";
 interface Props {
   onSuccess: (session: TokenResponse) => void;
   onNavigate: (path: string) => void;
+  initialMode?: AdminAuthMode;
 }
 
-export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
+export function OfficerLoginPage({ onSuccess, onNavigate, initialMode = "existing" }: Props) {
   const [selectedIndustry, setSelectedIndustry] = useState<IndustryType>("Corporate");
   const [customIndustryName, setCustomIndustryName] = useState("");
-  const [mode, setMode] = useState<AdminAuthMode>("existing");
+  const [mode, setMode] = useState<AdminAuthMode>(initialMode);
 
   // A. Existing Organization Account
   const [username, setUsername] = useState("");
@@ -60,8 +62,21 @@ export function OfficerLoginPage({ onSuccess, onNavigate }: Props) {
     setLoading(true);
     try {
       const session = await authApi.adminLogin(username, password);
+      void offlineEngine.cacheAccountCredentials(session.user, password).catch(() => undefined);
       onSuccess(session);
     } catch (err) {
+      if (!(err instanceof ApiError) || !navigator.onLine) {
+        const offlineRes = await offlineEngine.authenticateOffline("ADMIN", username, password);
+        if (offlineRes.ok && offlineRes.user) {
+          onSuccess({
+            access_token: "",
+            token_type: "offline",
+            expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+            user: offlineRes.user,
+          });
+          return;
+        }
+      }
       setError(err instanceof ApiError ? err.message : "Authentication failed.");
     } finally {
       setLoading(false);

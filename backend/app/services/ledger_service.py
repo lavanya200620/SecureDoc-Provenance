@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.time_utils import format_iso_ist
 from app.models.provenance import ProvenanceLedgerBlock
 from app.models.user import User
 from app.schemas.ledger import (
@@ -380,20 +381,53 @@ def verify_ledger_integrity(
     )
 
 
-def get_ledger_overview(db: Session, *, limit: int = 100) -> LedgerOverviewOut:
+def get_ledger_overview(
+    db: Session,
+    *,
+    limit: int = 100,
+    event_type: str | None = None,
+    document_id: str | None = None,
+    recipient_id: str | None = None,
+    actor_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    q: str | None = None,
+) -> LedgerOverviewOut:
     total = len(db.scalars(select(ProvenanceLedgerBlock.id)).all())
-    blocks = db.scalars(
-        select(ProvenanceLedgerBlock)
-        .order_by(ProvenanceLedgerBlock.sequence_no.desc())
-        .limit(limit)
-    ).all()
+    stmt = select(ProvenanceLedgerBlock)
+    if event_type:
+        stmt = stmt.where(ProvenanceLedgerBlock.event_type == event_type.strip())
+    if document_id:
+        stmt = stmt.where(ProvenanceLedgerBlock.document_id == document_id.strip())
+    if actor_id:
+        stmt = stmt.where(ProvenanceLedgerBlock.actor_id == actor_id.strip())
+    rows = db.scalars(stmt.order_by(ProvenanceLedgerBlock.sequence_no.desc())).all()
+
+    filtered: list[ProvenanceLedgerBlock] = []
+    q_norm = (q or "").strip().lower()
+    rec_norm = (recipient_id or "").strip().lower()
+    for b in rows:
+        if date_from and b.event_timestamp < date_from:
+            continue
+        if date_to and b.event_timestamp > f"{date_to}T23:59:59Z":
+            continue
+        if rec_norm and rec_norm not in (b.payload_json or "").lower():
+            continue
+        if q_norm:
+            hay = f"{b.event_type} {b.event_ref} {b.document_id or ''} {b.actor_id or ''} {b.payload_json or ''}".lower()
+            if q_norm not in hay:
+                continue
+        filtered.append(b)
+        if len(filtered) >= limit:
+            break
+
     cp_status = _evaluate_checkpoint(db)
-    latest_out = _to_block_out(blocks[0]) if blocks else None
+    latest_out = _to_block_out(filtered[0]) if filtered else None
     return LedgerOverviewOut(
         total_blocks=total,
         latest_block=latest_out,
         checkpoint=cp_status,
-        blocks=[_to_block_out(b) for b in blocks],
+        blocks=[_to_block_out(b) for b in filtered],
     )
 
 
@@ -415,3 +449,81 @@ def export_provenance_report(db: Session, *, admin_user: User) -> ProvenanceRepo
         verification=verification,
         blocks=[_to_block_out(b) for b in blocks],
     )
+
+
+def export_ledger_csv(db: Session) -> str:
+    import csv
+    import io
+
+    blocks = db.scalars(
+        select(ProvenanceLedgerBlock).order_by(ProvenanceLedgerBlock.sequence_no.asc())
+    ).all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "Block #",
+            "Event ID",
+            "Event Type",
+            "Event Ref",
+            "Document ID",
+            "Actor ID",
+            "Timestamp (UTC)",
+            "Timestamp (IST)",
+            "Previous Hash",
+            "Block Hash",
+        ]
+    )
+    for b in blocks:
+        writer.writerow(
+            [
+                b.sequence_no,
+                b.id,
+                b.event_type,
+                b.event_ref,
+                b.document_id or "",
+                b.actor_id or "",
+                b.event_timestamp,
+                format_iso_ist(b.event_timestamp),
+                b.previous_hash,
+                b.block_hash,
+            ]
+        )
+    return buf.getvalue()
+
+
+def export_ledger_pdf(db: Session, *, admin_user: User) -> bytes:
+    import io
+    from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+    verification = verify_ledger_integrity(db, admin_user=admin_user, record_audit=False)
+    blocks = db.scalars(
+        select(ProvenanceLedgerBlock).order_by(ProvenanceLedgerBlock.sequence_no.desc()).limit(150)
+    ).all()
+    buf = io.BytesIO()
+    pdf = SimpleDocTemplate(buf, pagesize=letter, title="ProvenanceGuard Hash-Chain Ledger")
+    styles = getSampleStyleSheet()
+    story = [
+        Paragraph("ProvenanceGuard — Complete Hash-Chain Activity Ledger", styles["Title"]),
+        Spacer(1, 8),
+        Paragraph(
+            f"<b>Generated (IST):</b> {escape(format_iso_ist(_utc_now_iso()))} &nbsp; "
+            f"<b>Status:</b> {'VERIFIED' if verification.valid else 'TAMPERED'} &nbsp; "
+            f"<b>Total Blocks:</b> {verification.total_blocks}",
+            styles["Normal"],
+        ),
+        Spacer(1, 10),
+    ]
+    for b in blocks:
+        story.append(
+            Paragraph(
+                f"<b>#{b.sequence_no} {escape(b.event_type)}</b> — {escape(format_iso_ist(b.event_timestamp))} — "
+                f"Doc: {escape(b.document_id or 'N/A')} — Hash: {escape(b.block_hash[:18])}...",
+                styles["Normal"],
+            )
+        )
+    pdf.build(story)
+    return buf.getvalue()

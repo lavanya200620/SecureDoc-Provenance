@@ -9,6 +9,7 @@ import {
 } from "../../services/api";
 import { getOrCreateDeviceIdentifier } from "../../services/authStorage";
 import { offlineAuth } from "../../services/offlineAuth";
+import { offlineEngine } from "../../services/offlineEngine";
 import type { PublicOrganizationOption, TokenResponse } from "../../types/domain";
 
 interface Props {
@@ -74,8 +75,21 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
         device_name: navigator.userAgent.includes("Android") ? "Android Device" : "Web Client",
         platform: navigator.userAgent.includes("Android") ? "ANDROID" : "WEB",
       });
+      void offlineEngine.cacheAccountCredentials(session.user, password).catch(() => undefined);
       onSuccess(session);
     } catch (err) {
+      if (!(err instanceof ApiError) || !navigator.onLine) {
+        const offlineRes = await offlineEngine.authenticateOffline("RECIPIENT", recipientId, password);
+        if (offlineRes.ok && offlineRes.user) {
+          onSuccess({
+            access_token: "",
+            token_type: "offline",
+            expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+            user: offlineRes.user,
+          });
+          return;
+        }
+      }
       setError(err instanceof ApiError ? err.message : "Authentication failed.");
     } finally {
       setLoading(false);
@@ -265,14 +279,15 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
       </form>
 
       <div className="auth-footer">
-        <button type="button" className="btn link" onClick={() => onNavigate("/enroll")}>
-          Have a temporary credential? Complete Enrollment
-        </button>
+        <p className="muted small" style={{ margin: 0 }}>
+          Recipient accounts are issued by your Organization Admin. Contact your Admin if you do
+          not have credentials or need a password reset.
+        </p>
         <button type="button" className="btn link" onClick={() => onNavigate("/login")}>
           &larr; Back to Choose Login Portal
         </button>
         <button type="button" className="btn link" onClick={() => onNavigate("/login/officer")}>
-          Main Officer Login &rarr;
+          Organization Admin Login &rarr;
         </button>
       </div>
     </section>

@@ -32,8 +32,10 @@ import java.util.Set;
 @CapacitorPlugin(name = "DocumentStorage")
 public class DocumentStoragePlugin extends Plugin {
 
-    private static final Set<String> ALLOWED_ROLES = new HashSet<>(Arrays.asList("Officer_Admin", "Recipient"));
-    private static final Set<String> ALLOWED_CATEGORIES = new HashSet<>(Arrays.asList("Encrypted", "Decrypted"));
+    private static final Set<String> ALLOWED_ROLES = new HashSet<>(Arrays.asList("Officer_Admin", "Recipient", "ProvenanceGuard"));
+    private static final Set<String> ALLOWED_CATEGORIES = new HashSet<>(Arrays.asList(
+            "Encrypted", "Decrypted", "Reports", "Verification", "HashChain", "Leak_Evidence", "Verification_Reports"
+    ));
 
     private String sanitizeFilename(String raw) {
         if (raw == null || raw.trim().isEmpty()) {
@@ -58,17 +60,18 @@ public class DocumentStoragePlugin extends Plugin {
     @PluginMethod
     public void saveToDownloads(PluginCall call) {
         String roleFolder = call.getString("roleFolder");
+        String recipientFolder = call.getString("recipientFolder");
         String categoryFolder = call.getString("categoryFolder");
         String rawFilename = call.getString("filename");
         String mimeType = call.getString("mimeType", "application/octet-stream");
         String dataBase64 = call.getString("dataBase64");
 
-        if (roleFolder == null || !ALLOWED_ROLES.contains(roleFolder)) {
-            call.reject("Invalid roleFolder. Must be Officer_Admin or Recipient.");
+        if (roleFolder != null && !roleFolder.trim().isEmpty() && !ALLOWED_ROLES.contains(roleFolder)) {
+            call.reject("Invalid roleFolder. Must be Officer_Admin, Recipient, or ProvenanceGuard.");
             return;
         }
         if (categoryFolder == null || !ALLOWED_CATEGORIES.contains(categoryFolder)) {
-            call.reject("Invalid categoryFolder. Must be Encrypted or Decrypted.");
+            call.reject("Invalid categoryFolder. Must be Encrypted, Decrypted, Leak_Evidence, or Verification_Reports.");
             return;
         }
         if (dataBase64 == null || dataBase64.isEmpty()) {
@@ -89,7 +92,18 @@ public class DocumentStoragePlugin extends Plugin {
         }
 
         String safeFilename = sanitizeFilename(rawFilename);
-        String relativeDir = Environment.DIRECTORY_DOWNLOADS + "/ProvenanceGuard/" + roleFolder + "/" + categoryFolder + "/";
+        String relativeDir;
+        if ("HashChain".equals(categoryFolder)) {
+            relativeDir = Environment.DIRECTORY_DOWNLOADS + "/ProvenanceGuard/HashChain/";
+        } else if (recipientFolder != null && !recipientFolder.trim().isEmpty()) {
+            String safeRecFolder = sanitizeFilename(recipientFolder);
+            relativeDir = Environment.DIRECTORY_DOWNLOADS + "/ProvenanceGuard/" + safeRecFolder + "/" + categoryFolder + "/";
+        } else {
+            boolean flatProvenanceFolder = roleFolder == null || roleFolder.trim().isEmpty() || "ProvenanceGuard".equals(roleFolder);
+            relativeDir = flatProvenanceFolder
+                    ? (Environment.DIRECTORY_DOWNLOADS + "/ProvenanceGuard/" + categoryFolder + "/")
+                    : (Environment.DIRECTORY_DOWNLOADS + "/ProvenanceGuard/" + roleFolder + "/" + categoryFolder + "/");
+        }
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

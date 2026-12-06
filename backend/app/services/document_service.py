@@ -234,6 +234,9 @@ def _to_document_out(doc: Document) -> DocumentOut:
         encrypted_sha256_hash=doc.encrypted_sha256_hash,
         encrypted_size_bytes=doc.encrypted_size_bytes,
         encrypted_at=doc.encrypted_at,
+        expires_at=doc.expires_at,
+        original_expires_at=doc.original_expires_at,
+        access_revoked=bool(doc.access_revoked),
         envelope_count=len(active_envelopes),
         created_at=doc.created_at,
         updated_at=doc.updated_at,
@@ -695,6 +698,7 @@ def encrypt_and_distribute_document(
     recipient_ids: list[str],
     key_ids: dict[str, str] | None = None,
     key_selections: dict[str, Any] | None = None,
+    expires_at: datetime | None = None,
 ) -> DocumentDetailOut:
     """Encrypt document with AES-256-GCM, wrap DEK per recipient, and remove plaintext."""
     doc = _get_org_document_or_404(
@@ -899,6 +903,21 @@ def encrypt_and_distribute_document(
         doc.encrypted_sha256_hash = enc_result.encrypted_sha256_hash
         doc.encrypted_size_bytes = len(enc_result.ciphertext)
         doc.encrypted_at = now
+        if expires_at is not None:
+            norm_exp_aware = (
+                expires_at.astimezone(timezone.utc)
+                if expires_at.tzinfo is not None
+                else expires_at.replace(tzinfo=timezone.utc)
+            )
+            if norm_exp_aware <= now:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Expiry timestamp must be in the future (UTC)",
+                )
+            norm_exp = norm_exp_aware.replace(tzinfo=None)
+            doc.expires_at = norm_exp
+            if doc.original_expires_at is None:
+                doc.original_expires_at = norm_exp
         doc.last_verified_at = now
         doc.last_verification_status = "VERIFIED"
         if doc.assigned_recipient_id is None:
@@ -923,8 +942,16 @@ def encrypt_and_distribute_document(
                 manifest_id=manifest.id,
                 timestamp_iso=now.isoformat().replace("+00:00", "Z"),
             )
+            visible_label = (
+                f"REC:{rec.recipient_code or rec.id} | {rec.full_name} | "
+                f"DOC:{doc.document_code} | ORG:{doc.organization_id or 'ORG'} | "
+                f"WM:{watermark_id} | DIST:{manifest.id[:8]}"
+            )
             wm_res = embed_forensic_watermark(
-                plaintext_bytes, file_extension=doc.file_extension, token=token
+                plaintext_bytes,
+                file_extension=doc.file_extension,
+                token=token,
+                visible_label=visible_label,
             )
 
             if wm_res.supported:
@@ -1218,6 +1245,11 @@ def list_recipient_documents(db: Session, *, recipient: User) -> list[RecipientD
         stmt = stmt.where(Document.organization_id == recipient.organization_id)
     docs = db.scalars(stmt.order_by(Document.created_at.desc())).all()
 
+    from app.services.permission_service import get_latest_permission_map
+
+    perm_map = get_latest_permission_map(
+        db, recipient_id=recipient.id, document_ids=[d.id for d in docs]
+    )
     results: list[RecipientDocumentSummaryOut] = []
     for d in docs:
         dist = db.scalar(
@@ -1234,6 +1266,7 @@ def list_recipient_documents(db: Session, *, recipient: User) -> list[RecipientD
             if dist and dist.key_id
             else None
         )
+        perm = perm_map.get(d.id)
         results.append(
             RecipientDocumentSummaryOut(
                 id=d.id,
@@ -1257,6 +1290,16 @@ def list_recipient_documents(db: Session, *, recipient: User) -> list[RecipientD
                 key_id=dist.key_id if dist else None,
                 key_code=key_obj.key_code if key_obj else None,
                 key_version=dist.key_version if dist else None,
+                expires_at=d.expires_at,
+                original_expires_at=d.original_expires_at,
+                access_revoked=bool(getattr(d, "access_revoked", False)),
+                watermark_id=dist.watermark_id if dist else None,
+                encrypted_size_bytes=d.encrypted_size_bytes,
+                encrypted_sha256_hash=d.encrypted_sha256_hash,
+                permission_status=perm.status if perm else "NONE",
+                permission_request_id=perm.id if perm else None,
+                permission_requested_at=perm.requested_at if perm else None,
+                permission_decided_at=perm.decided_at if perm else None,
             )
         )
     return results
@@ -1276,6 +1319,58 @@ def get_recipient_document_package(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not authorized to access documents from another organization.",
+        )
+
+    from app.services.decryption_activity_service import record_decryption_activity_event
+    from app.services.permission_service import verify_recipient_decryption_permission
+
+    if getattr(doc, "access_revoked", False):
+        record_decryption_activity_event(
+            db,
+            recipient=recipient,
+            doc=doc,
+            decryption_result="REVOKED",
+            failure_reason=doc.access_revocation_reason or "Document access revoked by Admin.",
+            is_suspicious=True,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access to this document has been revoked by your Administrator.",
+        )
+    if getattr(doc, "expires_at", None) is not None:
+        exp = doc.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if _utc_now() > exp:
+            record_decryption_activity_event(
+                db,
+                recipient=recipient,
+                doc=doc,
+                decryption_result="EXPIRED",
+                failure_reason="Document access window has expired.",
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access to this document has expired.",
+            )
+    if (
+        getattr(doc, "max_access_attempts", None) is not None
+        and getattr(doc, "failed_access_attempts", 0) >= doc.max_access_attempts
+    ):
+        record_decryption_activity_event(
+            db,
+            recipient=recipient,
+            doc=doc,
+            decryption_result="ATTEMPT_LIMIT_EXCEEDED",
+            failure_reason="Maximum decryption attempt limit exceeded.",
+            is_suspicious=True,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Maximum decryption attempt limit exceeded for this document.",
         )
 
     envelope = db.scalar(
@@ -1351,6 +1446,18 @@ def get_recipient_document_package(
     )
     db.commit()
 
+    verify_recipient_decryption_permission(db, recipient=recipient, doc=doc)
+    server_now = _utc_now()
+    exp_str = doc.expires_at.isoformat() if doc.expires_at else "NONE"
+    srv_str = server_now.isoformat()
+    import hmac as _hmac
+
+    auth_sig = _hmac.new(
+        settings.watermark_hmac_secret.encode("utf-8"),
+        f"{doc.id}|{recipient.id}|{exp_str}|{srv_str}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
     return EncryptedDocumentPackageOut(
         document_id=doc.id,
         document_code=doc.document_code,
@@ -1366,6 +1473,9 @@ def get_recipient_document_package(
         encryption_nonce=pkg_nonce,
         document_aad=pkg_aad,
         ciphertext_b64=base64.b64encode(ciphertext_bytes).decode("ascii"),
+        expires_at=doc.expires_at,
+        server_time_utc=server_now,
+        authorization_signature=auth_sig,
         envelope=RecipientKeyEnvelopeOut(
             id=envelope.id,
             document_id=envelope.document_id,
@@ -1397,6 +1507,58 @@ def _resolve_recipient_encrypted_artifact(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not authorized to access documents from another organization.",
+        )
+
+    from app.services.decryption_activity_service import record_decryption_activity_event
+    from app.services.permission_service import verify_recipient_decryption_permission
+
+    if getattr(doc, "access_revoked", False):
+        record_decryption_activity_event(
+            db,
+            recipient=recipient,
+            doc=doc,
+            decryption_result="REVOKED",
+            failure_reason=doc.access_revocation_reason or "Document access revoked by Admin.",
+            is_suspicious=True,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access to this document has been revoked by your Administrator.",
+        )
+    if getattr(doc, "expires_at", None) is not None:
+        exp = doc.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if _utc_now() > exp:
+            record_decryption_activity_event(
+                db,
+                recipient=recipient,
+                doc=doc,
+                decryption_result="EXPIRED",
+                failure_reason="Document access window has expired.",
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access to this document has expired.",
+            )
+    if (
+        getattr(doc, "max_access_attempts", None) is not None
+        and getattr(doc, "failed_access_attempts", 0) >= doc.max_access_attempts
+    ):
+        record_decryption_activity_event(
+            db,
+            recipient=recipient,
+            doc=doc,
+            decryption_result="ATTEMPT_LIMIT_EXCEEDED",
+            failure_reason="Maximum decryption attempt limit exceeded.",
+            is_suspicious=True,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Maximum decryption attempt limit exceeded for this document.",
         )
 
     envelope = db.scalar(

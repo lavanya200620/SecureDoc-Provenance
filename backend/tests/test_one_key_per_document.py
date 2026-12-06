@@ -152,7 +152,17 @@ def test_one_key_per_document_enforcement_and_historical_decryption(
     )
     assert enc_b.status_code == 200, enc_b.text
 
-    # 6. Historical Document A decrypts with priv_a and Document B decrypts with priv_b
+    # 6. Historical Document A decrypts with priv_a and Document B decrypts with priv_b (after Admin approval)
+    _req_a = client.post(
+        f"/api/v1/recipient/documents/{doc_a['id']}/access-request",
+        headers=rec_headers,
+        json={"reason": "Key A test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req_a['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED"},
+    )
     pkg_a = client.get(f"/api/v1/recipient/documents/{doc_a['id']}/package", headers=rec_headers).json()
     plain_a = decrypt_document_package_offline(
         recipient_x25519_private_key_b64=priv_a,
@@ -169,6 +179,16 @@ def test_one_key_per_document_enforcement_and_historical_decryption(
     )
     assert b"Doc A payload" in plain_a
 
+    _req_b = client.post(
+        f"/api/v1/recipient/documents/{doc_b['id']}/access-request",
+        headers=rec_headers,
+        json={"reason": "Key B test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req_b['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED"},
+    )
     pkg_b = client.get(f"/api/v1/recipient/documents/{doc_b['id']}/package", headers=rec_headers).json()
     plain_b = decrypt_document_package_offline(
         recipient_x25519_private_key_b64=priv_b,

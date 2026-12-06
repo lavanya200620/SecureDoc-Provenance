@@ -1,12 +1,26 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { offlineStore, type DownloadHistoryRecord } from "../storage/offlineStore";
 
-export type DownloadRoleFolder = "Officer_Admin" | "Recipient";
-export type DownloadCategoryFolder = "Encrypted" | "Decrypted";
+export type DownloadRoleFolder = "Officer_Admin" | "Recipient" | "ProvenanceGuard";
+export type DownloadCategoryFolder =
+  | "Encrypted"
+  | "Decrypted"
+  | "Reports"
+  | "Verification"
+  | "HashChain"
+  | "Leak_Evidence"
+  | "Verification_Reports";
+
+export function buildRecipientFolderName(recipientCode?: string | null, recipientName?: string | null): string {
+  const code = sanitizeDownloadFilename(recipientCode || "RECIPIENT").replace(/\s+/g, "_");
+  const name = sanitizeDownloadFilename(recipientName || "User").replace(/\s+/g, "_");
+  return `${code}_${name}`.slice(0, 80);
+}
 
 interface DocumentStoragePlugin {
   saveToDownloads(options: {
     roleFolder: DownloadRoleFolder;
+    recipientFolder?: string;
     categoryFolder: DownloadCategoryFolder;
     filename: string;
     mimeType: string;
@@ -127,6 +141,7 @@ function assertValidDocumentBytes(
 export interface SaveDownloadedFileParams {
   ownerKey: string;
   roleFolder: DownloadRoleFolder;
+  recipientFolder?: string;
   categoryFolder: DownloadCategoryFolder;
   documentId: string;
   documentCode: string;
@@ -154,11 +169,19 @@ export const downloadService = {
     const ext = safeFilename.includes(".")
       ? safeFilename.split(".").pop()?.toUpperCase() || "FILE"
       : "FILE";
-    const expectedFolder = `Download/ProvenanceGuard/${params.roleFolder}/${params.categoryFolder}/`;
+    const expectedFolder =
+      params.categoryFolder === "HashChain"
+        ? "Download/ProvenanceGuard/HashChain/"
+        : params.recipientFolder
+          ? `Download/ProvenanceGuard/${sanitizeDownloadFilename(params.recipientFolder)}/${params.categoryFolder}/`
+          : params.roleFolder === "ProvenanceGuard"
+            ? `Download/ProvenanceGuard/${params.categoryFolder}/`
+            : `Download/ProvenanceGuard/${params.roleFolder}/${params.categoryFolder}/`;
 
     if (Capacitor.isNativePlatform()) {
       const saved = await DocumentStorage.saveToDownloads({
         roleFolder: params.roleFolder,
+        recipientFolder: params.recipientFolder,
         categoryFolder: params.categoryFolder,
         filename: safeFilename,
         mimeType: resolvedMime,

@@ -174,6 +174,16 @@ def test_key_lifecycle_aad_rotation_compromise_and_reports(client: TestClient) -
     assert dist1.status_code == 200, dist1.text
 
     # 3. Verify envelope AAD binds organization_id, document_id, recipient_id, key_id, key_version
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc1_id}/access-request",
+        headers=hdr_rec,
+        json={"reason": "Key lifecycle test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=hdr_a,
+        json={"decision": "APPROVED"},
+    )
     pkg = client.get(f"/api/v1/recipient/documents/{doc1_id}/package", headers=hdr_rec)
     assert pkg.status_code == 200, pkg.text
     pkg_data = pkg.json()

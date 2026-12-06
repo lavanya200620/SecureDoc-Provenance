@@ -156,7 +156,17 @@ def test_recipient_encrypted_viewer_download_isolation_and_decrypt(client: TestC
         == 403
     )
 
-    # 4. Authorized recipient decrypts with matching historical private key; wrong key & corrupted ciphertext fail
+    # 4. Authorized recipient requests permission & decrypts with matching historical private key
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc_id}/access-request",
+        headers=hdr_a,
+        json={"reason": "Viewer decrypt test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=hdr_admin,
+        json={"decision": "APPROVED"},
+    )
     pkg = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=hdr_a).json()
     pt = decrypt_document_package_offline(
         ciphertext_b64=pkg["ciphertext_b64"],

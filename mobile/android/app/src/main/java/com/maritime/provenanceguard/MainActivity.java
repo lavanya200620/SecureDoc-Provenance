@@ -25,6 +25,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(KeystoreBridgePlugin.class);
         registerPlugin(DocumentStoragePlugin.class);
+        registerPlugin(ScreenSecurityPlugin.class);
         registerPlugin(AppLifecyclePlugin.class);
         super.onCreate(savedInstanceState);
 

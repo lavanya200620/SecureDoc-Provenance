@@ -25,8 +25,8 @@ export function DownloadsManagerSection({
   onDownloadAgain,
   onOpenEncrypted,
 }: Props) {
-  const [tab, setTab] = useState<"Encrypted" | "Decrypted">("Encrypted");
   const [search, setSearch] = useState("");
+  const [activeCategory, setActiveCategory] = useState<"Encrypted" | "Decrypted" | "Verification_Reports">("Encrypted");
   const [records, setRecords] = useState<DownloadHistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -103,8 +103,19 @@ export function DownloadsManagerSection({
     }
   }
 
-  const filtered = records.filter((r) => {
-    if (r.categoryFolder !== tab) return false;
+  const encryptedRecords = records.filter((r) => r.categoryFolder === "Encrypted");
+  const decryptedRecords = records.filter((r) => r.categoryFolder === "Decrypted");
+  const reportRecords = records.filter(
+    (r) => r.categoryFolder === "Verification_Reports" || r.categoryFolder === "Leak_Evidence"
+  );
+  const categoryList =
+    activeCategory === "Encrypted"
+      ? encryptedRecords
+      : activeCategory === "Decrypted"
+        ? decryptedRecords
+        : reportRecords;
+
+  const filtered = categoryList.filter((r) => {
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
     return (
@@ -126,21 +137,30 @@ export function DownloadsManagerSection({
         </button>
       </div>
 
-      <div className="portal-tabs">
+      <div className="inline-actions" style={{ flexWrap: "wrap", gap: "0.4rem" }}>
         <button
           type="button"
-          className={`portal-tab ${tab === "Encrypted" ? "active" : ""}`}
-          onClick={() => setTab("Encrypted")}
+          className={`btn small ${activeCategory === "Encrypted" ? "primary" : "secondary"}`}
+          onClick={() => setActiveCategory("Encrypted")}
         >
-          Encrypted Downloads ({records.filter((r) => r.categoryFolder === "Encrypted").length})
+          Encrypted Downloads ({encryptedRecords.length})
         </button>
         <button
           type="button"
-          className={`portal-tab ${tab === "Decrypted" ? "active" : ""}`}
-          onClick={() => setTab("Decrypted")}
+          className={`btn small ${activeCategory === "Decrypted" ? "primary" : "secondary"}`}
+          onClick={() => setActiveCategory("Decrypted")}
         >
-          Decrypted Downloads ({records.filter((r) => r.categoryFolder === "Decrypted").length})
+          Decrypted Downloads ({decryptedRecords.length})
         </button>
+        {reportRecords.length > 0 && (
+          <button
+            type="button"
+            className={`btn small ${activeCategory === "Verification_Reports" ? "primary" : "secondary"}`}
+            onClick={() => setActiveCategory("Verification_Reports")}
+          >
+            Reports ({reportRecords.length})
+          </button>
+        )}
       </div>
 
       <div className="inline-actions">
@@ -156,8 +176,11 @@ export function DownloadsManagerSection({
       <div className="alert info small">
         Storage Folder:{" "}
         <span className="mono">
-          Download/ProvenanceGuard/{roleFolder}/{tab}/
-        </span>
+          Download/ProvenanceGuard/{activeCategory}/
+        </span>{" "}
+        {activeCategory === "Decrypted"
+          ? "• Contains verified, recipient-watermarked decrypted originals."
+          : "• Encrypted .enc packages open securely inside ProvenanceGuard."}
       </div>
 
       {error && <div className="alert error">{error}</div>}
@@ -165,7 +188,9 @@ export function DownloadsManagerSection({
       {loading && <div className="muted">Checking downloaded files on device...</div>}
 
       {!loading && filtered.length === 0 ? (
-        <p className="muted">No {tab.toLowerCase()} files saved yet.</p>
+        <p className="muted">
+          No {activeCategory.toLowerCase().replace("_", " ")} saved yet ({categoryList.length} total).
+        </p>
       ) : (
         <>
           <div className="downloads-mobile-list">

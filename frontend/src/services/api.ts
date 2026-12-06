@@ -3,6 +3,10 @@ import type {
   ActivityLogEntry,
   AdminDashboardStats,
   AdminKeyManagementItem,
+  DocumentAccessRequestItem,
+  DocumentExpiryExtensionItem,
+  DocumentExpiryOverviewItem,
+  DownloadActivityResponse,
   KeyDocumentMappingItem,
   KeySecurityIncidentItem,
   RecipientKeyHistoryItem,
@@ -362,6 +366,102 @@ export const adminApi = {
     }
     return res.blob();
   },
+  getDecryptionActivity(params?: {
+    q?: string;
+    result?: string;
+    suspicious_only?: boolean;
+    date_from?: string;
+    date_to?: string;
+  }): Promise<{
+    summary: {
+      total_decryptions: number;
+      successful_decryptions: number;
+      failed_attempts: number;
+      unique_recipients: number;
+      documents_accessed: number;
+      suspicious_events: number;
+    };
+    events: Array<{
+      id: string;
+      event_id: string;
+      receipt_id: string | null;
+      organization_id: string | null;
+      recipient_id: string | null;
+      recipient_code: string | null;
+      recipient_name: string | null;
+      document_id: string | null;
+      document_code: string | null;
+      document_name: string | null;
+      key_id: string | null;
+      key_code: string | null;
+      key_version: number | null;
+      key_fingerprint: string | null;
+      device_reference: string | null;
+      encryption_algorithm: string;
+      decryption_result: string;
+      failure_reason: string | null;
+      plaintext_sha256_verified: boolean;
+      receipt_signature_verified: boolean;
+      ledger_reference: string | null;
+      is_offline: boolean;
+      is_suspicious: boolean;
+      decrypted_at_utc: string;
+      synced_at_utc: string | null;
+    }>;
+  }> {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set("q", params.q);
+    if (params?.result) sp.set("result", params.result);
+    if (params?.suspicious_only) sp.set("suspicious_only", "true");
+    if (params?.date_from) sp.set("date_from", params.date_from);
+    if (params?.date_to) sp.set("date_to", params.date_to);
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    return request(`/admin/decryption-activity${qs}`);
+  },
+  async exportDecryptionActivityCsv(params?: { q?: string; result?: string }): Promise<Blob> {
+    const token = getStoredToken();
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set("q", params.q);
+    if (params?.result) sp.set("result", params.result);
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    const res = await fetch(`${getApiBaseUrl()}/admin/decryption-activity/export.csv${qs}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError("Failed to export decryption activity CSV.", res.status);
+    return res.blob();
+  },
+  async exportDecryptionActivityPdf(params?: { q?: string; result?: string }): Promise<Blob> {
+    const token = getStoredToken();
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set("q", params.q);
+    if (params?.result) sp.set("result", params.result);
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    const res = await fetch(`${getApiBaseUrl()}/admin/decryption-activity/export.pdf${qs}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError("Failed to export decryption activity PDF.", res.status);
+    return res.blob();
+  },
+  updateDocumentAccessPolicy(
+    documentId: string,
+    payload: {
+      expires_at?: string | null;
+      max_access_attempts?: number | null;
+      access_revoked: boolean;
+      access_revocation_reason?: string | null;
+    }
+  ): Promise<{
+    document_id: string;
+    expires_at: string | null;
+    max_access_attempts: number | null;
+    failed_access_attempts: number;
+    access_revoked: boolean;
+  }> {
+    return request(`/admin/documents/${encodeURIComponent(documentId)}/access-policy`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
   listDistributions(params?: {
     document_id?: string;
     recipient_id?: string;
@@ -567,7 +667,8 @@ export const adminApi = {
     documentId: string,
     recipientIds: string[],
     keyIds?: Record<string, string>,
-    keySelections?: Record<string, { key_id: string; key_version?: number; key_fingerprint?: string }>
+    keySelections?: Record<string, { key_id: string; key_version?: number; key_fingerprint?: string }>,
+    expiresAt?: string | null
   ): Promise<DocumentDetail> {
     return request<DocumentDetail>(
       `/admin/documents/${encodeURIComponent(documentId)}/encrypt`,
@@ -577,6 +678,7 @@ export const adminApi = {
           recipient_ids: recipientIds,
           ...(keyIds ? { key_ids: keyIds } : {}),
           ...(keySelections ? { key_selections: keySelections } : {}),
+          ...(expiresAt ? { expires_at: expiresAt } : {}),
         }),
       }
     );
@@ -615,6 +717,80 @@ export const adminApi = {
     return request<InvestigationReport>(
       `/admin/investigations/${encodeURIComponent(investigationId)}/export`
     );
+  },
+  async downloadInvestigationReportPdf(investigationId: string): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(
+      `${getApiBaseUrl()}/admin/investigations/${encodeURIComponent(investigationId)}/report-pdf`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) {
+      throw new ApiError("Failed to download investigation evidence report PDF.", res.status);
+    }
+    return res.blob();
+  },
+  getExpiryOverview(): Promise<DocumentExpiryOverviewItem[]> {
+    return request<DocumentExpiryOverviewItem[]>("/admin/expiry-overview");
+  },
+  updateDocumentExpiry(
+    documentId: string,
+    payload: { new_expires_at: string | null; reason?: string; revoke_access?: boolean }
+  ): Promise<{
+    document_id: string;
+    original_expires_at: string | null;
+    expires_at: string | null;
+    access_revoked: boolean;
+    extension_id: string;
+    signature_hex: string;
+  }> {
+    return request(`/admin/documents/${encodeURIComponent(documentId)}/expiry`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+  getDocumentExpiryHistory(documentId: string): Promise<DocumentExpiryExtensionItem[]> {
+    return request<DocumentExpiryExtensionItem[]>(
+      `/admin/documents/${encodeURIComponent(documentId)}/expiry-history`
+    );
+  },
+  getDownloadActivity(params?: {
+    download_type?: "ENCRYPTED" | "DECRYPTED";
+    date_from?: string;
+    date_to?: string;
+    q?: string;
+    limit?: number;
+  }): Promise<DownloadActivityResponse> {
+    const sp = new URLSearchParams();
+    if (params?.download_type) sp.set("download_type", params.download_type);
+    if (params?.date_from) sp.set("date_from", params.date_from);
+    if (params?.date_to) sp.set("date_to", params.date_to);
+    if (params?.q) sp.set("q", params.q);
+    if (params?.limit) sp.set("limit", String(params.limit));
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    return request<DownloadActivityResponse>(`/admin/download-activity${qs}`);
+  },
+  listAccessRequests(status?: string): Promise<DocumentAccessRequestItem[]> {
+    const qs = status && status !== "ALL" ? `?status=${encodeURIComponent(status)}` : "";
+    return request<DocumentAccessRequestItem[]>(`/admin/access-requests${qs}`);
+  },
+  decideAccessRequest(
+    requestId: string,
+    payload: { decision: "APPROVED" | "REJECTED" | "REVOKED"; reason?: string }
+  ): Promise<DocumentAccessRequestItem> {
+    return request<DocumentAccessRequestItem>(
+      `/admin/access-requests/${encodeURIComponent(requestId)}/decision`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+  async downloadLedgerExport(format: "csv" | "pdf"): Promise<Blob> {
+    const token = getStoredToken();
+    const res = await fetch(`${getApiBaseUrl()}/admin/ledger/export/${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new ApiError(`Failed to export ledger ${format.toUpperCase()}.`, res.status);
+    }
+    return res.blob();
   },
   verifyAndGenerateReport(documentId: string): Promise<VerificationReport> {
     return request<VerificationReport>(
@@ -746,6 +922,39 @@ export const recipientApi = {
   getDashboardStats(): Promise<RecipientDashboardStats> {
     return request<RecipientDashboardStats>("/recipient/dashboard/stats");
   },
+  recordDownloadActivity(payload: {
+    document_id: string;
+    download_type: "ENCRYPTED" | "DECRYPTED" | "REPORT_PDF" | "VERIFICATION_PDF";
+    save_status?: "SUCCESS" | "FAILED";
+    error_detail?: string | null;
+    offline_event_id?: string | null;
+    filename: string;
+    storage_path?: string;
+    file_size_bytes?: number;
+    sha256_hash?: string;
+    watermark_id?: string | null;
+    device_id?: string | null;
+  }): Promise<{ id: string; document_id: string; download_type: string; filename: string; created_at: string | null }> {
+    return request("/recipient/download-activity", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  requestDocumentAccess(
+    documentId: string,
+    reason?: string
+  ): Promise<DocumentAccessRequestItem> {
+    return request<DocumentAccessRequestItem>(
+      `/recipient/documents/${encodeURIComponent(documentId)}/access-request`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reason: reason || null }),
+      }
+    );
+  },
+  listAccessRequests(): Promise<DocumentAccessRequestItem[]> {
+    return request<DocumentAccessRequestItem[]>("/recipient/access-requests");
+  },
 };
 
 export const superAdminApi = {
@@ -757,5 +966,57 @@ export const superAdminApi = {
   },
   listLoginHistory(limit = 100): Promise<AdminLoginHistoryEntry[]> {
     return request<AdminLoginHistoryEntry[]>(`/super-admin/login-history?limit=${limit}`);
+  },
+  listAdmins(): Promise<
+    Array<{
+      id: string;
+      username: string;
+      full_name: string;
+      email: string | null;
+      phone: string | null;
+      status: string;
+      organization_id: string | null;
+      organization_name: string;
+      industry_type: string;
+      last_login_at: string | null;
+      created_at: string | null;
+    }>
+  > {
+    return request("/super-admin/admins");
+  },
+  createAdmin(payload: {
+    username: string;
+    full_name: string;
+    password: string;
+    email?: string | null;
+    phone?: string | null;
+    organization_id?: string | null;
+    organization_name?: string | null;
+    industry_type?: string;
+  }) {
+    return request("/super-admin/admins", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  updateAdminStatus(adminId: string, status: "ACTIVE" | "INACTIVE") {
+    return request(`/super-admin/admins/${encodeURIComponent(adminId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+  },
+  listActivity(limit = 100): Promise<
+    Array<{
+      id: string;
+      action: string;
+      actor_id: string | null;
+      actor_name: string;
+      actor_role: string;
+      organization: string | null;
+      details: Record<string, unknown> | null;
+      created_at: string | null;
+    }>
+  > {
+    return request(`/super-admin/activity?limit=${limit}`);
   },
 };

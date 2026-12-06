@@ -122,7 +122,17 @@ def test_comprehensive_verification_reports_exports_and_tamper_detection(
         json={"recipient_ids": [rec_id]},
     ).json()
 
-    # Submit signed receipt for the watermarked derivative
+    # Approve access and submit signed receipt for the watermarked derivative
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc_id}/access-request",
+        headers=rec_headers,
+        json={"reason": "Verification report test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED"},
+    )
     pkg = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=rec_headers).json()
     ev_id = str(uuid.uuid4())
     ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")

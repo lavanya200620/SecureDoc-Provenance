@@ -428,7 +428,7 @@ def submit_decryption_receipt(
             "decryption_result": payload.decryption_result,
         },
     )
-    append_ledger_block(
+    blk = append_ledger_block(
         db,
         event_type="DECRYPTION_RECEIPT_RECORDED",
         event_ref=f"RECEIPT:{receipt.id}",
@@ -441,6 +441,33 @@ def submit_decryption_receipt(
             "device_sequence_no": payload.device_sequence_no,
             "signer_key_fingerprint": signer_key.key_fingerprint,
         },
+    )
+    from app.services.decryption_activity_service import record_decryption_activity_event
+
+    env_key = (
+        db.scalar(select(UserKey).where(UserKey.id == envelope.key_id))
+        if envelope and envelope.key_id
+        else signer_key
+    )
+    is_offline_sync = abs((_utc_now() - parsed_ts).total_seconds()) > 30
+    record_decryption_activity_event(
+        db,
+        event_id=payload.event_id,
+        receipt_id=receipt.id,
+        organization_id=doc.organization_id or recipient.organization_id,
+        recipient=recipient,
+        doc=doc,
+        key_row=env_key,
+        key_id=envelope.key_id if envelope else None,
+        key_version=envelope.key_version if envelope else None,
+        device_reference=ident,
+        decryption_result="SUCCESS" if payload.decryption_result == "SUCCESS" else payload.decryption_result,
+        plaintext_sha256_verified=(payload.document_sha256.lower() == doc.sha256_hash.lower()),
+        receipt_signature_verified=True,
+        ledger_reference=f"Block #{blk.sequence_no} ({blk.block_hash[:12]}...)",
+        is_offline=is_offline_sync,
+        decrypted_at_utc=parsed_ts,
+        synced_at_utc=_utc_now() if is_offline_sync else None,
     )
     db.commit()
     db.refresh(receipt)

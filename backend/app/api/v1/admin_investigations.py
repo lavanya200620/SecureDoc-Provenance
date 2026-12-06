@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
@@ -7,6 +7,7 @@ from app.models.user import User
 from app.schemas.investigation import InvestigationReportOut, LeakInvestigationOut
 from app.services.investigation_service import (
     export_investigation_report,
+    export_investigation_report_pdf,
     list_investigations,
     run_leak_investigation,
 )
@@ -43,4 +44,21 @@ def admin_export_investigation_report(
     """Export a structured forensic leak investigation report."""
     return export_investigation_report(
         db, investigation_id=investigation_id, organization_id=admin_user.organization_id
+    )
+
+
+@router.get("/{investigation_id}/report-pdf")
+def admin_export_investigation_report_pdf(
+    investigation_id: str,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Export a forensic leak verification evidence report as PDF."""
+    filename, pdf_bytes = export_investigation_report_pdf(
+        db, investigation_id=investigation_id, organization_id=admin_user.organization_id
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

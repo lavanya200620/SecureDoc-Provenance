@@ -137,8 +137,18 @@ def test_multi_recipient_encryption_decryption_and_plaintext_removal(
     assert enc_path.is_file()
     assert plaintext not in enc_path.read_bytes()
 
-    # Both r1 and r2 can fetch package & decrypt offline with their own private keys
+    # Both r1 and r2 request & receive Admin approval, then fetch package & decrypt offline
     for rec_id, headers, priv in [(r1_id, r1_headers, r1_priv), (r2_id, r2_headers, r2_priv)]:
+        _req = client.post(
+            f"/api/v1/recipient/documents/{doc_id}/access-request",
+            headers=headers,
+            json={"reason": "Decryption test"},
+        ).json()
+        client.post(
+            f"/api/v1/admin/access-requests/{_req['id']}/decision",
+            headers=admin_headers,
+            json={"decision": "APPROVED"},
+        )
         pkg_resp = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=headers)
         assert pkg_resp.status_code == 200
         pkg = pkg_resp.json()

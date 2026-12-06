@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi, ApiError } from "../../services/api";
+import { downloadService } from "../../services/downloadService";
 import type {
   LedgerBlock,
   LedgerOverview,
   LedgerVerificationResult,
 } from "../../types/domain";
+import { formatIst } from "../../utils/timeIst";
 
 export function LedgerSection() {
   const [overview, setOverview] = useState<LedgerOverview | null>(null);
@@ -86,7 +88,55 @@ export function LedgerSection() {
             className="btn secondary"
             onClick={() => void handleExportReport()}
           >
-            Export Report (JSON)
+            Export JSON
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={async () => {
+              try {
+                const blob = await adminApi.downloadLedgerExport("csv");
+                await downloadService.saveBlobDownload({
+                  ownerKey: "admin",
+                  roleFolder: "ProvenanceGuard",
+                  categoryFolder: "HashChain",
+                  documentId: "ledger",
+                  documentCode: "HASHCHAIN",
+                  documentTitle: "Activity Ledger CSV",
+                  filename: "Activity_Ledger.csv",
+                  mimeType: "text/csv",
+                  blob,
+                });
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "CSV export failed.");
+              }
+            }}
+          >
+            Export CSV
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={async () => {
+              try {
+                const blob = await adminApi.downloadLedgerExport("pdf");
+                await downloadService.saveBlobDownload({
+                  ownerKey: "admin",
+                  roleFolder: "ProvenanceGuard",
+                  categoryFolder: "HashChain",
+                  documentId: "ledger",
+                  documentCode: "HASHCHAIN",
+                  documentTitle: "Activity Ledger PDF",
+                  filename: "Activity_Ledger.pdf",
+                  mimeType: "application/pdf",
+                  blob,
+                });
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "PDF export failed.");
+              }
+            }}
+          >
+            Export PDF
           </button>
         </div>
       </div>
@@ -173,7 +223,7 @@ export function LedgerSection() {
                   <td>
                     <span className="badge">{blk.event_type}</span>
                   </td>
-                  <td>{new Date(blk.event_timestamp).toLocaleString()}</td>
+                  <td>{formatIst(blk.event_timestamp)}</td>
                   <td>
                     <code>{blk.block_hash.slice(0, 14)}...</code>
                   </td>

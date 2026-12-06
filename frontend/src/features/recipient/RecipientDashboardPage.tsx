@@ -12,7 +12,10 @@ import {
 import { keyVault } from "../../crypto/keyVault";
 import { ApiError, recipientApi } from "../../services/api";
 import { getOrCreateDeviceIdentifier } from "../../services/authStorage";
-import { downloadService } from "../../services/downloadService";
+import { buildRecipientFolderName, downloadService } from "../../services/downloadService";
+import { ProtectedDocumentViewer } from "../../components/ProtectedDocumentViewer";
+import { OfflineSyncSection } from "../../components/OfflineSyncSection";
+import { formatIst } from "../../utils/timeIst";
 import {
   clearScopedPreviews,
   getScopedPreview,
@@ -67,6 +70,8 @@ interface DecryptionFeedback {
   mimeType?: string;
   textPreview?: string;
   plaintextBytes?: Uint8Array;
+  watermarkId?: string | null;
+  expiresAt?: string | null;
 }
 
 function formatBytes(bytes: number): string {
@@ -388,6 +393,25 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
     }
   }
 
+  async function handleRequestPermission(documentId: string, documentCode: string) {
+    setBusyDocId(documentId);
+    setError(null);
+    setDownloadFeedback(null);
+    try {
+      await recipientApi.requestDocumentAccess(documentId);
+      setDownloadFeedback(
+        `Permission request submitted for ${documentCode}. Awaiting Organization Admin approval.`
+      );
+      await loadOnlineData();
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to submit permission request."
+      );
+    } finally {
+      setBusyDocId(null);
+    }
+  }
+
   async function handleDownloadEncryptedArtifact(
     documentId: string,
     documentCode: string,
@@ -396,26 +420,55 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
     setDownloadingDocId(documentId);
     setError(null);
     setDownloadFeedback(null);
+    const targetFilename = `${documentCode}-${recCode}.enc`;
+    const recFolder = buildRecipientFolderName(recCode, user.full_name);
     try {
       const blob = await recipientApi.downloadEncryptedArtifact(documentId);
       const saved = await downloadService.saveBlobDownload({
         ownerKey: recCode,
-        roleFolder: "Recipient",
+        roleFolder: "ProvenanceGuard",
+        recipientFolder: recFolder,
         categoryFolder: "Encrypted",
         documentId,
         documentCode,
         documentTitle: documentTitle || documentCode,
-        filename: `${documentCode}-${recCode}.enc`,
+        filename: targetFilename,
         mimeType: "application/octet-stream",
         blob,
       });
+      if (isOnline) {
+        await recipientApi
+          .recordDownloadActivity({
+            document_id: documentId,
+            download_type: "ENCRYPTED",
+            save_status: "SUCCESS",
+            offline_event_id: saved.id,
+            filename: saved.filename,
+            storage_path: saved.relativePath,
+            file_size_bytes: saved.byteSize,
+            device_id: deviceIdentifier,
+          })
+          .catch(() => undefined);
+      }
       setDownloadFeedback(
         `File saved successfully (${saved.filename}). Location: ${saved.storageLocation}`
       );
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to download encrypted document artifact."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to download encrypted document artifact.";
+      if (isOnline) {
+        void recipientApi
+          .recordDownloadActivity({
+            document_id: documentId,
+            download_type: "ENCRYPTED",
+            save_status: "FAILED",
+            error_detail: msg,
+            filename: targetFilename,
+            device_id: deviceIdentifier,
+          })
+          .catch(() => undefined);
+      }
+      setError(msg);
     } finally {
       setDownloadingDocId(null);
     }
@@ -429,12 +482,14 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
     setDownloadingDocId(documentId);
     setError(null);
     setDownloadFeedback(null);
+    const recFolder = buildRecipientFolderName(recCode, user.full_name);
     try {
       const blob = await recipientApi.downloadEncryptedReportPdf(documentId);
       const saved = await downloadService.saveBlobDownload({
         ownerKey: recCode,
-        roleFolder: "Recipient",
-        categoryFolder: "Decrypted",
+        roleFolder: "ProvenanceGuard",
+        recipientFolder: recFolder,
+        categoryFolder: "Reports",
         documentId,
         documentCode,
         documentTitle: `${documentTitle || documentCode} (Encrypted Data Report)`,
@@ -442,6 +497,20 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
         mimeType: "application/pdf",
         blob,
       });
+      if (isOnline) {
+        void recipientApi
+          .recordDownloadActivity({
+            document_id: documentId,
+            download_type: "REPORT_PDF",
+            save_status: "SUCCESS",
+            offline_event_id: saved.id,
+            filename: saved.filename,
+            storage_path: saved.relativePath,
+            file_size_bytes: saved.byteSize,
+            device_id: deviceIdentifier,
+          })
+          .catch(() => undefined);
+      }
       setDownloadFeedback(
         `Encrypted Data Report PDF saved (${saved.filename}). Location: ${saved.storageLocation}`
       );
@@ -451,34 +520,6 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
       );
     } finally {
       setDownloadingDocId(null);
-    }
-  }
-
-  async function handleSaveDecryptedToStorage(feedback: DecryptionFeedback) {
-    if (!feedback.plaintextBytes || !feedback.filename) return;
-    const confirmed = window.confirm(
-      `Save decrypted document "${feedback.filename}" to Download/ProvenanceGuard/Recipient/Decrypted/? Decrypted files are readable without encryption.`
-    );
-    if (!confirmed) return;
-    setError(null);
-    setDownloadFeedback(null);
-    try {
-      const saved = await downloadService.saveDownloadedFile({
-        ownerKey: recCode,
-        roleFolder: "Recipient",
-        categoryFolder: "Decrypted",
-        documentId: feedback.documentId,
-        documentCode: feedback.documentCode || feedback.documentId,
-        documentTitle: feedback.documentTitle || feedback.filename,
-        filename: feedback.filename,
-        mimeType: feedback.mimeType || "application/octet-stream",
-        bytes: feedback.plaintextBytes,
-      });
-      setDownloadFeedback(
-        `File saved successfully (${saved.filename}). Location: ${saved.storageLocation}`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save decrypted document.");
     }
   }
 
@@ -629,6 +670,27 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
     targetSection: RecipientSectionId
   ) {
     const scope = { role: user.role, userId: user.id, module: targetSection };
+    // Monotonic server clock tracking & offline expiry enforcement
+    const prevClockRaw = await offlineStore.getSyncMeta("last_seen_server_utc");
+    let lastSeenMs = prevClockRaw ? Date.parse(prevClockRaw) : 0;
+    if (Number.isNaN(lastSeenMs)) lastSeenMs = 0;
+    if (pkg.server_time_utc) {
+      const srvMs = Date.parse(pkg.server_time_utc);
+      if (!Number.isNaN(srvMs) && srvMs > lastSeenMs) {
+        lastSeenMs = srvMs;
+        await offlineStore.saveSyncMeta("last_seen_server_utc", pkg.server_time_utc);
+      }
+    }
+    if (pkg.expires_at) {
+      const expMs = Date.parse(pkg.expires_at);
+      const effectiveNow = Math.max(Date.now(), lastSeenMs);
+      if (!Number.isNaN(expMs) && effectiveNow > expMs) {
+        throw new Error(
+          `Document access expired on ${new Date(expMs).toLocaleString()} and cannot be decrypted.`
+        );
+      }
+    }
+
     const keyRefs = [pkg.envelope.key_id, pkg.envelope.recipient_key_fingerprint];
     const bundle = await keyVault.loadPrivateKeysForExactKey(recCode, keyRefs);
     if (!bundle?.x25519PrivateKey) {
@@ -770,6 +832,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
         ? new TextDecoder().decode(result.plaintext.slice(0, 8192))
         : undefined;
 
+    const matchingDoc = documents.find((d) => d.id === pkg.document_id);
     await loadLocalState();
     setScopedPreviews((prev) =>
       setScopedPreview(prev, scope, {
@@ -784,6 +847,8 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
         mimeType: pkg.mime_type,
         textPreview,
         plaintextBytes: result.plaintext,
+        watermarkId: matchingDoc?.watermark_id ?? null,
+        expiresAt: pkg.expires_at ?? matchingDoc?.expires_at ?? null,
       })
     );
   }
@@ -846,7 +911,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
     overview: "Dashboard Overview",
     documents: "My Assigned Documents",
     download: "Secure Download",
-    my_downloads: "My Downloads",
+    my_downloads: "Encrypted Downloads",
     verification: "Document Verification",
     keys: "My Public–Private Key",
     activity: "My Activity History",
@@ -873,108 +938,86 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
     const feedback = getScopedPreview(scopedPreviews, scope);
     if (!feedback) return null;
 
-    return (
-      <section className="card span-full" style={{ marginBottom: "0.75rem" }}>
-        <div
-          className={`alert ${feedback.status === "SUCCESS" ? "success" : "error"}`}
-          style={{ marginBottom: 0 }}
-        >
-          <div className="section-header" style={{ marginBottom: "0.5rem" }}>
-            <div className="inline-actions">
-              <span
-                className={`status-tag ${
-                  feedback.status === "SUCCESS" ? "verified" : "tampered"
-                }`}
-              >
-                {feedback.status === "SUCCESS" ? "Successfully Decrypted" : "Decryption Failed"}
-              </span>
-              <strong>{feedback.message}</strong>
-            </div>
-            <button
-              type="button"
-              className="btn small secondary"
-              onClick={() => setScopedPreviews((prev) => setScopedPreview(prev, scope, null))}
-            >
-              Close Preview
-            </button>
-          </div>
-          {feedback.verifiedSha256 && (
-            <div className="stack" style={{ marginTop: "0.35rem" }}>
-              <div className="inline-actions">
-                <span className="badge active">SHA-256 MATCH VERIFIED</span>
-                <span className="small muted">
-                  Original &amp; Restored Document Hashes Match (AES-256-GCM Authenticated)
-                </span>
+    if (feedback.status !== "SUCCESS") {
+      return (
+        <section className="card span-full" style={{ marginBottom: "0.75rem" }}>
+          <div className="alert error" style={{ marginBottom: 0 }}>
+            <div className="section-header">
+              <div>
+                <span className="status-tag tampered">Decryption Failed</span>{" "}
+                <strong>{feedback.message}</strong>
               </div>
-              <div className="mono-break small">
-                Restored Document SHA-256: <code>{feedback.verifiedSha256}</code>
-              </div>
-            </div>
-          )}
-          {feedback.status === "SUCCESS" &&
-            feedback.downloadUrl &&
-            feedback.mimeType === "application/pdf" && (
-              <div style={{ marginTop: "0.75rem" }}>
-                <iframe
-                  title={feedback.filename || "Decrypted PDF Preview"}
-                  src={feedback.downloadUrl}
-                  style={{
-                    width: "100%",
-                    height: "460px",
-                    border: "1px solid #C9E2F8",
-                    borderRadius: "8px",
-                    background: "#FFFFFF",
-                  }}
-                />
-              </div>
-            )}
-          {feedback.status === "SUCCESS" &&
-            feedback.downloadUrl &&
-            feedback.mimeType?.startsWith("image/") && (
-              <div style={{ marginTop: "0.75rem" }}>
-                <img
-                  src={feedback.downloadUrl}
-                  alt={feedback.filename || "Decrypted preview"}
-                  style={{ maxWidth: "100%", maxHeight: "420px", borderRadius: "8px" }}
-                />
-              </div>
-            )}
-          {feedback.status === "SUCCESS" && feedback.textPreview !== undefined && (
-            <pre
-              style={{
-                marginTop: "0.75rem",
-                padding: "0.75rem",
-                background: "#FFFFFF",
-                border: "1px solid #C9E2F8",
-                borderRadius: "8px",
-                maxHeight: "320px",
-                overflow: "auto",
-                whiteSpace: "pre-wrap",
-              }}
-            >
-              {feedback.textPreview}
-            </pre>
-          )}
-          {feedback.downloadUrl && feedback.filename && (
-            <div className="inline-actions" style={{ marginTop: "0.5rem" }}>
               <button
                 type="button"
-                className="btn small primary"
-                onClick={() => void handleSaveDecryptedToStorage(feedback)}
-              >
-                Download Decrypted ({feedback.filename})
-              </button>
-              <a
                 className="btn small secondary"
-                href={feedback.downloadUrl}
-                download={feedback.filename}
+                onClick={() => setScopedPreviews((prev) => setScopedPreview(prev, scope, null))}
               >
-                Browser Quick Save
-              </a>
+                Dismiss
+              </button>
             </div>
-          )}
-        </div>
-      </section>
+          </div>
+        </section>
+      );
+    }
+
+    return (
+      <ProtectedDocumentViewer
+        payload={{
+          documentId: feedback.documentId,
+          documentCode: feedback.documentCode,
+          documentTitle: feedback.documentTitle,
+          filename: feedback.filename,
+          mimeType: feedback.mimeType,
+          verifiedSha256: feedback.verifiedSha256,
+          downloadUrl: feedback.downloadUrl,
+          textPreview: feedback.textPreview,
+          plaintextBytes: feedback.plaintextBytes,
+          recipientCode: recCode,
+          recipientName: user.full_name,
+          watermarkId: feedback.watermarkId ?? null,
+          expiresAt: feedback.expiresAt ?? null,
+          message: feedback.message,
+        }}
+        onDownloadDecrypted={
+          feedback.plaintextBytes
+            ? async () => {
+                if (!feedback.plaintextBytes || feedback.plaintextBytes.byteLength === 0) {
+                  throw new Error("Decrypted plaintext buffer is no longer in memory.");
+                }
+                const recFolder = buildRecipientFolderName(recCode, user.full_name);
+                const saved = await downloadService.saveDownloadedFile({
+                  ownerKey: recCode,
+                  roleFolder: "ProvenanceGuard",
+                  recipientFolder: recFolder,
+                  categoryFolder: "Decrypted",
+                  documentId: feedback.documentId,
+                  documentCode: feedback.documentCode || feedback.documentId,
+                  documentTitle: feedback.documentTitle || feedback.filename || "document",
+                  filename: feedback.filename || "document.bin",
+                  mimeType: feedback.mimeType || "application/octet-stream",
+                  bytes: new Uint8Array(feedback.plaintextBytes),
+                });
+                if (isOnline) {
+                  await recipientApi
+                    .recordDownloadActivity({
+                      document_id: feedback.documentId,
+                      download_type: "DECRYPTED",
+                      save_status: "SUCCESS",
+                      offline_event_id: saved.id,
+                      filename: saved.filename,
+                      storage_path: saved.relativePath,
+                      file_size_bytes: saved.byteSize,
+                      sha256_hash: feedback.verifiedSha256,
+                      watermark_id: feedback.watermarkId ?? null,
+                      device_id: deviceIdentifier,
+                    })
+                    .catch(() => undefined);
+                }
+              }
+            : undefined
+        }
+        onClose={() => setScopedPreviews((prev) => setScopedPreview(prev, scope, null))}
+      />
     );
   }
 
@@ -1270,6 +1313,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                         <th>Category</th>
                         <th>Assigned At</th>
                         <th>Distribution Status</th>
+                        <th>Expiry &amp; Watermark</th>
                         <th>Encryption</th>
                         <th>Key Used</th>
                         <th>Actions</th>
@@ -1290,15 +1334,62 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                           <td>{doc.category || doc.document_type}</td>
                           <td>
                             {doc.distributed_at
-                              ? new Date(doc.distributed_at).toLocaleString()
+                              ? formatIst(doc.distributed_at)
                               : doc.encrypted_at
-                                ? new Date(doc.encrypted_at).toLocaleString()
+                                ? formatIst(doc.encrypted_at)
                                 : "—"}
                           </td>
                           <td>
-                            <span className="badge active">
-                              {doc.distribution_status || "DISTRIBUTED"}
+                            <span
+                              className={`status-tag ${
+                                doc.access_revoked ||
+                                doc.permission_status === "REJECTED" ||
+                                doc.permission_status === "REVOKED" ||
+                                (doc.expires_at && new Date(doc.expires_at).getTime() <= Date.now())
+                                  ? "tampered"
+                                  : doc.permission_status === "APPROVED"
+                                    ? "verified"
+                                    : "unverified"
+                              }`}
+                            >
+                              {doc.access_revoked
+                                ? "PERMISSION REVOKED"
+                                : doc.expires_at && new Date(doc.expires_at).getTime() <= Date.now()
+                                  ? "EXPIRED"
+                                  : doc.permission_status === "APPROVED"
+                                    ? "PERMISSION APPROVED"
+                                    : doc.permission_status === "PENDING"
+                                      ? "PERMISSION PENDING"
+                                      : doc.permission_status === "REJECTED"
+                                        ? "PERMISSION REJECTED"
+                                        : doc.permission_status === "REVOKED"
+                                          ? "PERMISSION REVOKED"
+                                          : "ENCRYPTED – AWAITING PERMISSION"}
                             </span>
+                          </td>
+                          <td className="small">
+                            <div>
+                              {doc.access_revoked ? (
+                                <span className="status-tag tampered">REVOKED</span>
+                              ) : doc.expires_at ? (
+                                new Date(doc.expires_at).getTime() <= Date.now() ? (
+                                  <span className="status-tag tampered">
+                                    Expired {new Date(doc.expires_at).toLocaleDateString()}
+                                  </span>
+                                ) : (
+                                  <span>
+                                    Expires {new Date(doc.expires_at).toLocaleString()}
+                                  </span>
+                                )
+                              ) : (
+                                <span className="muted">No expiry</span>
+                              )}
+                            </div>
+                            {doc.watermark_id && (
+                              <div className="mono muted" style={{ fontSize: "0.75rem" }}>
+                                WM: {doc.watermark_id}
+                              </div>
+                            )}
                           </td>
                           <td>{doc.encryption_algorithm || (doc.is_encrypted ? "AES-256-GCM" : "Pending")}</td>
                           <td className="mono small">
@@ -1343,14 +1434,37 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                             >
                               Download Encrypted Data Report (.pdf)
                             </button>
-                            <button
-                              type="button"
-                              className="btn small primary"
-                              onClick={() => void handleDecryptOnline(doc)}
-                              disabled={busyDocId === doc.id}
-                            >
-                              {busyDocId === doc.id ? "Decrypting..." : "Decrypt & Verify"}
-                            </button>
+                            {doc.permission_status === "APPROVED" &&
+                            !doc.access_revoked &&
+                            !(doc.expires_at && new Date(doc.expires_at).getTime() <= Date.now()) ? (
+                              <button
+                                type="button"
+                                className="btn small primary"
+                                onClick={() => void handleDecryptOnline(doc)}
+                                disabled={busyDocId === doc.id}
+                              >
+                                {busyDocId === doc.id ? "Decrypting..." : "Decrypt & Verify"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn small primary"
+                                onClick={() =>
+                                  void handleRequestPermission(doc.id, doc.document_code)
+                                }
+                                disabled={
+                                  busyDocId === doc.id ||
+                                  doc.permission_status === "PENDING" ||
+                                  Boolean(doc.access_revoked)
+                                }
+                              >
+                                {doc.permission_status === "PENDING"
+                                  ? "Permission Pending"
+                                  : busyDocId === doc.id
+                                    ? "Requesting..."
+                                    : "Request Admin Permission"}
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -1939,9 +2053,11 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
               },
               {
                 id: "offline_backup",
-                label: "Encrypted Offline Backup & Restore",
+                label: "Encrypted Offline Backup & Sync",
                 render: () => (
-                  <section className="card span-full">
+                  <div className="stack">
+                    <OfflineSyncSection role="RECIPIENT" ownerCode={recCode} />
+                    <section className="card span-full">
               <h3>Disaster Recovery: Encrypted Offline Backup &amp; Restore</h3>
               <p className="muted">
                 Exports encrypted document packages, signed receipts, and sequence counters
@@ -1986,6 +2102,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                 </div>
               </div>
             </section>
+                  </div>
                 ),
               },
             ]}

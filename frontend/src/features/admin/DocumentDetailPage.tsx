@@ -29,6 +29,7 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
   const [verifying, setVerifying] = useState(false);
   const [verifyingManifest, setVerifyingManifest] = useState(false);
   const [encrypting, setEncrypting] = useState(false);
+  const [expiresAtInput, setExpiresAtInput] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const loadDetail = useCallback(async () => {
@@ -129,11 +130,13 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
     setEncrypting(true);
     setError(null);
     try {
+      const expiresAtIso = expiresAtInput ? new Date(expiresAtInput).toISOString() : null;
       const updated = await adminApi.encryptAndDistribute(
         documentId,
         selectedRecipientIds,
         selectedKeyIds,
-        keySelections
+        keySelections,
+        expiresAtIso
       );
       setDetail(updated);
     } catch (err) {
@@ -518,6 +521,14 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
                     );
                   })}
                 </ul>
+                <label className="field" style={{ maxWidth: "320px" }}>
+                  <span>Document Access Expiry (Optional, UTC)</span>
+                  <input
+                    type="datetime-local"
+                    value={expiresAtInput}
+                    onChange={(e) => setExpiresAtInput(e.target.value)}
+                  />
+                </label>
                 <div className="inline-actions">
                   <button
                     type="button"

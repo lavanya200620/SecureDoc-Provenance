@@ -171,7 +171,18 @@ def test_multi_recipient_watermark_encryption_viewer_cross_decryption_and_report
     )
     assert dl_a.status_code == 200 and len(dl_a.content) > 16
 
-    # 6. Recipient A decrypts A's copy; Recipient B decrypts B's copy
+    # 6. Recipient A & B request approval, Admin approves, then both decrypt their copies
+    for _hdr in (ra_hdr, rb_hdr):
+        _req = client.post(
+            f"/api/v1/recipient/documents/{doc_id}/access-request",
+            headers=_hdr,
+            json={"reason": "Multi-recipient E2E"},
+        ).json()
+        client.post(
+            f"/api/v1/admin/access-requests/{_req['id']}/decision",
+            headers=admin_hdr,
+            json={"decision": "APPROVED"},
+        )
     pkg_a = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=ra_hdr).json()
     pkg_b = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=rb_hdr).json()
 

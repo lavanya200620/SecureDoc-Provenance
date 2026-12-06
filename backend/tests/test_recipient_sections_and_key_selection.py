@@ -249,6 +249,16 @@ def test_recipient_sections_and_per_recipient_key_version_selection(client: Test
     assert docs_a.json()[0]["key_version"] == key_a_1["key_version"]
 
     # Package retrieval must NOT create a false successful decryption record
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc1_id}/access-request",
+        headers=hdr_rec_a,
+        json={"reason": "Section test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=hdr_a,
+        json={"decision": "APPROVED"},
+    )
     pkg_a = client.get(f"/api/v1/recipient/documents/{doc1_id}/package", headers=hdr_rec_a)
     assert pkg_a.status_code == 200
     pkg_a_data = pkg_a.json()

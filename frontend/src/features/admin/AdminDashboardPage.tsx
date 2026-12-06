@@ -19,10 +19,15 @@ import type {
 import { AdminDocumentsSection } from "./AdminDocumentsSection";
 import { AdminKeyManagementSection } from "./AdminKeyManagementSection";
 import { CryptographicActivitySection } from "./CryptographicActivitySection";
+import { DecryptionActivitySection } from "./DecryptionActivitySection";
 import { DistributionHistorySection } from "./DistributionHistorySection";
 import { EncryptedDataViewerSection } from "./EncryptedDataViewerSection";
 import { EncryptionDemoSection } from "./EncryptionDemoSection";
+import { OfflineSyncSection } from "../../components/OfflineSyncSection";
 import { IndustrySetupPage } from "./IndustrySetupPage";
+import { AccessRequestsSection } from "./AccessRequestsSection";
+import { DocumentExpirySection } from "./DocumentExpirySection";
+import { DownloadActivitySection } from "./DownloadActivitySection";
 import { LeakInvestigationSection } from "./LeakInvestigationSection";
 import { LedgerSection } from "./LedgerSection";
 import { VerificationReportsSection } from "./VerificationReportsSection";
@@ -47,9 +52,14 @@ type AdminSectionId =
   | "keys"
   | "watermarks"
   | "verification"
+  | "access_requests"
+  | "decryption_tracking"
+  | "download_activity"
+  | "expiry"
   | "investigations"
   | "reports"
   | "downloads"
+  | "offline_sync"
   | "activity"
   | "industry"
   | "profile";
@@ -65,9 +75,14 @@ const MAIN_NAV_ITEMS: Array<{ id: AdminSectionId; label: string }> = [
   { id: "keys", label: "Recipient Public Keys" },
   { id: "watermarks", label: "Watermark Management" },
   { id: "verification", label: "Document Verification" },
-  { id: "investigations", label: "Leak Investigation" },
+  { id: "access_requests", label: "Document Access Permission Requests" },
+  { id: "decryption_tracking", label: "Decryption Activity & Key Tracking" },
+  { id: "download_activity", label: "Download Activity" },
+  { id: "expiry", label: "Document Expiry Management" },
+  { id: "investigations", label: "Photographic Leak Verification" },
   { id: "reports", label: "Evidence & Reports" },
-  { id: "downloads", label: "Downloads" },
+  { id: "downloads", label: "Encrypted Downloads" },
+  { id: "offline_sync", label: "Offline Synchronization" },
   { id: "activity", label: "Activity History" },
   { id: "industry", label: "Industry & Organization" },
 ];
@@ -1226,6 +1241,18 @@ export function AdminDashboardPage({
             </section>
             <VerificationReportsSection />
           </div>
+        )}
+
+        {activeSection === "access_requests" && <AccessRequestsSection />}
+
+        {activeSection === "decryption_tracking" && <DecryptionActivitySection />}
+
+        {activeSection === "download_activity" && <DownloadActivitySection />}
+
+        {activeSection === "expiry" && <DocumentExpirySection />}
+
+        {activeSection === "offline_sync" && (
+          <OfflineSyncSection role="ADMIN" ownerCode={user.username} />
         )}
 
         {activeSection === "investigations" && <LeakInvestigationSection />}

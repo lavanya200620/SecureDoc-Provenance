@@ -504,6 +504,9 @@ export interface DocumentItem {
   encrypted_sha256_hash: string | null;
   encrypted_size_bytes: number | null;
   encrypted_at: string | null;
+  expires_at?: string | null;
+  original_expires_at?: string | null;
+  access_revoked?: boolean;
   envelope_count: number;
   created_at: string;
   updated_at: string;
@@ -622,6 +625,7 @@ export interface WatermarkSummary {
 
 export type InvestigationOutcome =
   | "MATCH_FOUND"
+  | "POSSIBLE_MATCH"
   | "NO_MATCH_FOUND"
   | "WATERMARK_NOT_DETECTED"
   | "UNSUPPORTED_FORMAT"
@@ -780,6 +784,41 @@ export interface RecipientDocumentSummary {
   key_id?: string | null;
   key_code?: string | null;
   key_version?: number | null;
+  expires_at?: string | null;
+  original_expires_at?: string | null;
+  access_revoked?: boolean;
+  watermark_id?: string | null;
+  encrypted_size_bytes?: number | null;
+  encrypted_sha256_hash?: string | null;
+  permission_status?: "NONE" | "PENDING" | "APPROVED" | "REJECTED" | "REVOKED" | "EXPIRED";
+  permission_request_id?: string | null;
+  permission_requested_at?: string | null;
+  permission_decided_at?: string | null;
+}
+
+export interface DocumentAccessRequestItem {
+  id: string;
+  organization_id: string | null;
+  document_id: string;
+  document_code: string;
+  document_title: string;
+  original_filename: string;
+  recipient_id: string;
+  recipient_code: string;
+  recipient_name: string;
+  recipient_email: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "REVOKED" | "EXPIRED";
+  reason: string | null;
+  decision_reason: string | null;
+  decided_by_admin_id: string | null;
+  decided_by_admin_name: string | null;
+  requested_at: string | null;
+  requested_at_ist: string | null;
+  decided_at: string | null;
+  decided_at_ist: string | null;
+  expires_at: string | null;
+  expires_at_ist: string | null;
+  authorization_signature: string | null;
 }
 
 export interface RecipientKeyEnvelope {
@@ -815,6 +854,67 @@ export interface EncryptedDocumentPackage {
   document_aad: string;
   ciphertext_b64: string;
   envelope: RecipientKeyEnvelope;
+  expires_at?: string | null;
+  server_time_utc?: string | null;
+  authorization_signature?: string | null;
+}
+
+export interface DocumentExpiryOverviewItem {
+  document_id: string;
+  document_code: string;
+  title: string;
+  original_filename: string;
+  is_encrypted: boolean;
+  original_expires_at: string | null;
+  expires_at: string | null;
+  access_revoked: boolean;
+  extension_count: number;
+  status: "REVOKED" | "EXPIRED" | "ACTIVE" | "NO_EXPIRY";
+  remaining_seconds: number | null;
+  created_at: string | null;
+}
+
+export interface DocumentExpiryExtensionItem {
+  id: string;
+  document_id: string;
+  extended_by_admin_id: string;
+  extended_by_name: string;
+  previous_expires_at: string | null;
+  new_expires_at: string | null;
+  reason: string | null;
+  signature_hex: string | null;
+  created_at: string | null;
+}
+
+export interface DownloadActivityEventItem {
+  id: string;
+  document_id: string;
+  document_code: string;
+  document_title: string;
+  recipient_id: string;
+  recipient_code: string | null;
+  recipient_name: string;
+  recipient_email: string;
+  download_type: "ENCRYPTED" | "DECRYPTED" | "REPORT_PDF" | "VERIFICATION_PDF";
+  save_status?: "SUCCESS" | "FAILED";
+  error_detail?: string | null;
+  filename: string;
+  storage_path: string | null;
+  file_size_bytes: number | null;
+  sha256_hash: string | null;
+  watermark_id: string | null;
+  device_id: string | null;
+  created_at: string | null;
+  timestamp_ist?: string;
+}
+
+export interface DownloadActivityResponse {
+  total: number;
+  encrypted_count: number;
+  decrypted_count: number;
+  successful_count?: number;
+  failed_count?: number;
+  events: DownloadActivityEventItem[];
 }
 
 export interface RecipientEncryptedViewer {

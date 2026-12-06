@@ -134,9 +134,9 @@ def test_encrypted_data_report_pdf_contents_security_and_pagination(
     raw_enc = enc_dl_before.content
     enc_sha256 = hashlib.sha256(raw_enc).hexdigest()
 
-    # 1. Admin downloads PDF report (before decryption -> NOT YET DECRYPTED)
+    # 1. Admin downloads PDF report with full ciphertext appendix (before decryption -> NOT VERIFIED)
     admin_pdf = client.get(
-        f"/api/v1/admin/documents/{doc_id}/encrypted-report-pdf?recipient_id={rec_id}",
+        f"/api/v1/admin/documents/{doc_id}/encrypted-report-pdf?recipient_id={rec_id}&include_full_ciphertext=true",
         headers=admin_headers,
     )
     assert admin_pdf.status_code == 200

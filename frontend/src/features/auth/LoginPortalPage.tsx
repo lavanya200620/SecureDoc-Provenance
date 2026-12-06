@@ -4,7 +4,7 @@ import { RecipientLoginPage } from "./RecipientLoginPage";
 import type { TokenResponse } from "../../types/domain";
 
 interface Props {
-  activeRoleTab: "select" | "officer" | "recipient";
+  activeRoleTab: "select" | "super-admin" | "officer" | "recipient";
   onSelectTab: (path: string) => void;
   onSuccess: (session: TokenResponse) => void;
 }
@@ -48,16 +48,23 @@ function RecipientPortalIcon() {
 }
 
 export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props) {
-  if (activeRoleTab === "officer") {
+  if (activeRoleTab === "super-admin") {
     return (
       <div className="login-portal-wrap">
         <div className="portal-tabs">
           <button
             type="button"
             className="portal-tab active"
+            onClick={() => onSelectTab("/login/super-admin")}
+          >
+            Super Admin
+          </button>
+          <button
+            type="button"
+            className="portal-tab"
             onClick={() => onSelectTab("/login/officer")}
           >
-            Admin Login
+            Organization Admin
           </button>
           <button
             type="button"
@@ -67,7 +74,48 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
             Recipient Login
           </button>
         </div>
-        <OfficerLoginPage onSuccess={onSuccess} onNavigate={onSelectTab} />
+        <OfficerLoginPage
+          key="super-admin"
+          initialMode="super_admin"
+          onSuccess={onSuccess}
+          onNavigate={onSelectTab}
+        />
+      </div>
+    );
+  }
+
+  if (activeRoleTab === "officer") {
+    return (
+      <div className="login-portal-wrap">
+        <div className="portal-tabs">
+          <button
+            type="button"
+            className="portal-tab"
+            onClick={() => onSelectTab("/login/super-admin")}
+          >
+            Super Admin
+          </button>
+          <button
+            type="button"
+            className="portal-tab active"
+            onClick={() => onSelectTab("/login/officer")}
+          >
+            Organization Admin
+          </button>
+          <button
+            type="button"
+            className="portal-tab"
+            onClick={() => onSelectTab("/login/recipient")}
+          >
+            Recipient Login
+          </button>
+        </div>
+        <OfficerLoginPage
+          key="officer"
+          initialMode="existing"
+          onSuccess={onSuccess}
+          onNavigate={onSelectTab}
+        />
       </div>
     );
   }
@@ -79,9 +127,16 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
           <button
             type="button"
             className="portal-tab"
+            onClick={() => onSelectTab("/login/super-admin")}
+          >
+            Super Admin
+          </button>
+          <button
+            type="button"
+            className="portal-tab"
             onClick={() => onSelectTab("/login/officer")}
           >
-            Admin Login
+            Organization Admin
           </button>
           <button
             type="button"
@@ -104,7 +159,7 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
         </div>
         <h2>Choose Your Login Portal</h2>
         <p className="muted">
-          Select your designated portal to access ProvenanceGuard.
+          Select your designated role portal to access ProvenanceGuard.
         </p>
       </div>
 
@@ -112,40 +167,46 @@ export function LoginPortalPage({ activeRoleTab, onSelectTab, onSuccess }: Props
         <div className="card portal-option">
           <div className="portal-option-body">
             <OfficerPortalIcon />
-            <h3>Admin Login</h3>
-            <p className="muted">Access administrative, encryption, ledger, and forensic tools.</p>
+            <h3>Super Admin</h3>
+            <p className="muted">Platform Control: manage registered organizations, admins, and login history.</p>
+          </div>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => onSelectTab("/login/super-admin")}
+          >
+            Super Admin Login
+          </button>
+        </div>
+
+        <div className="card portal-option">
+          <div className="portal-option-body">
+            <OfficerPortalIcon />
+            <h3>Organization Admin</h3>
+            <p className="muted">Organization Management: recipients, encryption, expiry, and forensic investigations.</p>
           </div>
           <button
             type="button"
             className="btn primary"
             onClick={() => onSelectTab("/login/officer")}
           >
-            Login
+            Organization Admin Login
           </button>
         </div>
 
         <div className="card portal-option">
           <div className="portal-option-body">
             <RecipientPortalIcon />
-            <h3>Recipient Login</h3>
-            <p className="muted">Access your secured documents and services.</p>
+            <h3>Recipient</h3>
+            <p className="muted">Authorized Document Access: verify, decrypt, and manage assigned documents.</p>
           </div>
-          <div className="stack">
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => onSelectTab("/login/recipient")}
-            >
-              Login
-            </button>
-            <button
-              type="button"
-              className="btn link"
-              onClick={() => onSelectTab("/enroll")}
-            >
-              First-time recipient? Complete Enrollment
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => onSelectTab("/login/recipient")}
+          >
+            Recipient Login
+          </button>
         </div>
       </div>
 

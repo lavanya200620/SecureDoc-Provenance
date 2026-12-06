@@ -10,6 +10,7 @@ import { OfficerLoginPage } from "./features/auth/OfficerLoginPage";
 import { RecipientEnrollPage } from "./features/auth/RecipientEnrollPage";
 import { RecipientLoginPage } from "./features/auth/RecipientLoginPage";
 import { WelcomePage } from "./features/auth/WelcomePage";
+import { WebLandingPage } from "./features/marketing/WebLandingPage";
 import { RecipientDashboardPage } from "./features/recipient/RecipientDashboardPage";
 import { ApiError, authApi } from "./services/api";
 import {
@@ -33,7 +34,12 @@ const LAST_PATH_KEY = "pg_last_path";
 function normalizeInitialPath(): string {
   const raw = window.location.pathname || "/";
   if (raw === "/index.html") return "/";
-  if (raw === "/" && getStoredToken() && isValidStoredUser(getStoredUser())) {
+  if (
+    Capacitor.isNativePlatform() &&
+    raw === "/" &&
+    getStoredToken() &&
+    isValidStoredUser(getStoredUser())
+  ) {
     const saved = sessionStorage.getItem(LAST_PATH_KEY);
     if (saved && saved !== "/") return saved;
   }
@@ -300,24 +306,20 @@ export function App() {
       return <RecipientDashboardPage user={user} onUserUpdated={handleUserUpdated} onSignOut={requestLogout} />;
     }
 
-    if (user) {
-      if (user.role === "SUPER_ADMIN") return <SuperAdminDashboardPage user={user} />;
-      return user.role === "ADMIN" ? (
-        <AdminDashboardPage
-          user={user}
-          onUserUpdated={handleUserUpdated}
-          onOpenDocument={(docId) => navigate(`/admin/documents/${encodeURIComponent(docId)}`)}
-            onSignOut={requestLogout}
-        />
-      ) : (
-        <RecipientDashboardPage user={user} onUserUpdated={handleUserUpdated} onSignOut={requestLogout} />
-      );
-    }
-
+    // Explicit login routes must ALWAYS render the login portal/forms, even if an active session exists
     if (path === "/login") {
       return (
         <LoginPortalPage
           activeRoleTab="select"
+          onSelectTab={navigate}
+          onSuccess={handleAuthSuccess}
+        />
+      );
+    }
+    if (path === "/login/super-admin") {
+      return (
+        <LoginPortalPage
+          activeRoleTab="super-admin"
           onSelectTab={navigate}
           onSuccess={handleAuthSuccess}
         />
@@ -344,13 +346,45 @@ export function App() {
     if (path === "/enroll") {
       return <RecipientEnrollPage onSuccess={handleAuthSuccess} onNavigate={navigate} />;
     }
+
+    if (user) {
+      if (user.role === "SUPER_ADMIN") return <SuperAdminDashboardPage user={user} />;
+      return user.role === "ADMIN" ? (
+        <AdminDashboardPage
+          user={user}
+          onUserUpdated={handleUserUpdated}
+          onOpenDocument={(docId) => navigate(`/admin/documents/${encodeURIComponent(docId)}`)}
+          onSignOut={requestLogout}
+        />
+      ) : (
+        <RecipientDashboardPage user={user} onUserUpdated={handleUserUpdated} onSignOut={requestLogout} />
+      );
+    }
     return (
       <WelcomePage
         onGetStarted={() => navigate("/login")}
         onSelectOfficer={() => navigate("/login/officer")}
         onSelectRecipient={() => navigate("/login/recipient")}
-        onEnroll={() => navigate("/enroll")}
       />
+    );
+  }
+
+  const showWebLanding =
+    !Capacitor.isNativePlatform() &&
+    (path === "/" || path === "");
+
+  if (showWebLanding) {
+    return (
+      <ErrorBoundary onReset={() => navigate("/")}>
+        <WebLandingPage
+          authenticatedUser={user}
+          onOpenDashboard={user ? () => navigate(defaultRouteForUser(user)) : undefined}
+          onGetStarted={() => navigate("/login")}
+          onSelectSuperAdmin={() => navigate("/login/super-admin")}
+          onSelectOfficer={() => navigate("/login/officer")}
+          onSelectRecipient={() => navigate("/login/recipient")}
+        />
+      </ErrorBoundary>
     );
   }
 

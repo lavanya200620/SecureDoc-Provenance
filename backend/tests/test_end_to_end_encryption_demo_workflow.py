@@ -123,7 +123,17 @@ def test_complete_end_to_end_encryption_download_verify_and_decryption(
     assert rec_dl.content == admin_dl.content
     assert not rec_dl.content.startswith(b"%PDF-")
 
-    # 7. Recipient decrypts package & verifies SHA-256 match
+    # 7. Recipient requests Admin permission, Admin approves, then Recipient decrypts & verifies SHA-256
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc_id}/access-request",
+        headers=rec_headers,
+        json={"reason": "E2E test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED"},
+    )
     pkg = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=rec_headers).json()
     restored = decrypt_document_package_offline(
         recipient_x25519_private_key_b64=enc_priv,

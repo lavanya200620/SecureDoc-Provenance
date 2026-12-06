@@ -525,23 +525,36 @@ def authenticate_recipient(db: Session, payload: RecipientLoginRequest) -> Token
     user = _find_recipient_for_auth(
         db, recipient_code=code, organization_id=payload.organization_id
     )
-    if user is None or not verify_password(payload.password, user.password_hash):
+    if user is None:
         record_activity(
             db,
             action="RECIPIENT_LOGIN_FAILED",
-            target_user_id=user.id if user else None,
-            details={"recipient_code": code, "organization_id": payload.organization_id},
+            target_user_id=None,
+            details={"recipient_code": code, "organization_id": payload.organization_id, "reason": "NOT_FOUND"},
         )
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid organization, Recipient ID, or password.",
+            detail="Recipient account not found for this organization. Please contact your Organization Admin.",
+        )
+
+    if not verify_password(payload.password, user.password_hash):
+        record_activity(
+            db,
+            action="RECIPIENT_LOGIN_FAILED",
+            target_user_id=user.id,
+            details={"recipient_code": code, "organization_id": payload.organization_id, "reason": "INVALID_PASSWORD"},
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Recipient ID or password. Please verify your credentials or contact your Organization Admin.",
         )
 
     if user.status == "PENDING_ENROLLMENT":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Recipient account requires enrollment before login.",
+            detail="Recipient account is not yet activated. Please contact your Organization Admin to set or reset your password.",
         )
     if user.status != "ACTIVE":
         raise HTTPException(

@@ -152,7 +152,17 @@ def test_full_end_to_end_lifecycle_officer_recipient_investigation_reporting(
     assert enc["document"]["is_encrypted"] is True
     assert client.post(f"/api/v1/admin/documents/{doc_id}/verify-manifest", headers=admin_headers).json()["signature_valid"] is True
 
-    # 5. Recipient fetches encrypted package (no-store header), decrypts offline, syncs signed receipt
+    # 5. Recipient requests Admin approval, fetches encrypted package (no-store header), decrypts offline
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc_id}/access-request",
+        headers=rec_headers,
+        json={"reason": "Security audit E2E"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED"},
+    )
     pkg_resp = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=rec_headers)
     assert pkg_resp.status_code == 200
     assert pkg_resp.headers["Cache-Control"] == "no-store"

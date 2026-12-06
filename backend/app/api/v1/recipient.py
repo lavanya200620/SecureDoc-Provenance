@@ -2,8 +2,9 @@ import base64
 import hashlib
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -11,7 +12,7 @@ from app.api.deps import require_recipient
 from app.db.session import get_db
 from app.models.audit import ActivityLog
 from app.models.document import Document, DocumentDistribution, DocumentKeyEnvelope
-from app.models.provenance import DecryptionReceipt
+from app.models.provenance import DecryptionReceipt, DownloadActivityEvent
 from app.models.user import RecipientDevice, User, UserKey
 from app.schemas.document import (
     EncryptedDocumentPackageOut,
@@ -269,6 +270,7 @@ def recipient_download_encrypted_artifact(
 @router.get("/documents/{document_id}/encrypted-report-pdf")
 def recipient_download_encrypted_report_pdf(
     document_id: str,
+    include_full_ciphertext: bool = Query(default=False),
     recipient: User = Depends(require_recipient),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -276,7 +278,10 @@ def recipient_download_encrypted_report_pdf(
     from app.services.encrypted_report_pdf_service import generate_recipient_encrypted_report_pdf
 
     filename, pdf_bytes = generate_recipient_encrypted_report_pdf(
-        db, recipient=recipient, document_id=document_id
+        db,
+        recipient=recipient,
+        document_id=document_id,
+        include_full_ciphertext=include_full_ciphertext,
     )
     return Response(
         content=pdf_bytes,
@@ -356,11 +361,43 @@ def recipient_record_decryption_attempt(
             detail="You are not authorized for this document.",
         )
 
+    key_obj: UserKey | None = None
     key_code: str | None = None
     if payload.key_id:
         key_obj = db.scalar(select(UserKey).where(UserKey.id == payload.key_id))
         if key_obj:
             key_code = key_obj.key_code
+
+    is_failed = payload.result.upper() != "SUCCESS"
+    if is_failed:
+        doc.failed_access_attempts = int(getattr(doc, "failed_access_attempts", 0) or 0) + 1
+
+    from app.services.decryption_activity_service import record_decryption_activity_event
+
+    suspicious = (
+        payload.event_type in ("WRONG_KEY_REJECTED", "AUTHENTICATION_TAG_FAILED", "CIPHERTEXT_INTEGRITY_FAILED")
+        or (is_failed and (doc.failed_access_attempts or 0) >= 3)
+    )
+    mapped_result = (
+        "INVALID_AUTH_TAG"
+        if payload.event_type == "AUTHENTICATION_TAG_FAILED"
+        else ("FAILED" if is_failed else "SUCCESS")
+    )
+    record_decryption_activity_event(
+        db,
+        organization_id=doc.organization_id or recipient.organization_id,
+        recipient=recipient,
+        doc=doc,
+        key_row=key_obj,
+        key_id=payload.key_id,
+        key_version=payload.key_version,
+        decryption_result=mapped_result,
+        failure_reason=payload.detail if is_failed else None,
+        plaintext_sha256_verified=bool(payload.ciphertext_integrity_verified and payload.authentication_verified and not is_failed),
+        receipt_signature_verified=False,
+        is_offline=False,
+        is_suspicious=suspicious,
+    )
 
     entry = record_activity(
         db,
@@ -510,3 +547,203 @@ def recipient_dashboard_stats(
 ) -> RecipientDashboardStatsOut:
     """Return real database statistics for the authenticated recipient's dashboard."""
     return get_recipient_dashboard_stats(db, recipient=recipient)
+
+
+class RecipientDownloadActivityRequest(BaseModel):
+    document_id: str
+    download_type: str  # ENCRYPTED | DECRYPTED | REPORT_PDF | VERIFICATION_PDF
+    filename: str
+    storage_path: str | None = None
+    file_size_bytes: int | None = None
+    sha256_hash: str | None = None
+    watermark_id: str | None = None
+    device_id: str | None = None
+    save_status: str = "SUCCESS"  # SUCCESS | FAILED
+    error_detail: str | None = None
+    offline_event_id: str | None = None
+
+
+@router.post("/download-activity", status_code=status.HTTP_201_CREATED)
+def recipient_record_download_activity(
+    payload: RecipientDownloadActivityRequest,
+    recipient: User = Depends(require_recipient),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Record an encrypted or decrypted document download event for the authenticated recipient."""
+    dl_type = payload.download_type.strip().upper()
+    if dl_type not in {"ENCRYPTED", "DECRYPTED", "REPORT_PDF", "VERIFICATION_PDF"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="download_type must be ENCRYPTED, DECRYPTED, REPORT_PDF, or VERIFICATION_PDF.",
+        )
+    save_status = payload.save_status.strip().upper()
+    if save_status not in {"SUCCESS", "FAILED"}:
+        save_status = "SUCCESS"
+
+    if payload.offline_event_id:
+        existing_evt = (
+            db.query(DownloadActivityEvent)
+            .filter(
+                DownloadActivityEvent.user_id == recipient.id,
+                DownloadActivityEvent.offline_event_id == payload.offline_event_id,
+            )
+            .first()
+        )
+        if existing_evt is not None:
+            return {
+                "id": existing_evt.id,
+                "document_id": existing_evt.document_id,
+                "download_type": existing_evt.download_type,
+                "save_status": existing_evt.save_status,
+                "filename": existing_evt.filename,
+                "created_at": existing_evt.downloaded_at_utc.isoformat()
+                if existing_evt.downloaded_at_utc
+                else None,
+                "duplicate": True,
+            }
+
+    doc = (
+        db.query(Document)
+        .filter(
+            Document.id == payload.document_id,
+            Document.organization_id == recipient.organization_id,
+        )
+        .first()
+    )
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found for recipient organization.",
+        )
+
+    has_env = (
+        db.query(DocumentKeyEnvelope)
+        .filter(
+            DocumentKeyEnvelope.document_id == doc.id,
+            DocumentKeyEnvelope.recipient_id == recipient.id,
+        )
+        .first()
+    )
+    if not has_env and doc.assigned_recipient_id != recipient.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recipient is not authorized for this document.",
+        )
+
+    dist = (
+        db.query(DocumentDistribution)
+        .filter(
+            DocumentDistribution.document_id == doc.id,
+            DocumentDistribution.recipient_id == recipient.id,
+        )
+        .order_by(DocumentDistribution.distributed_at.desc())
+        .first()
+    )
+
+    ext_str = payload.filename.rsplit(".", 1)[-1].lower() if "." in payload.filename else "bin"
+    wm_id = payload.watermark_id or (dist.watermark_id if dist else None)
+    evt = DownloadActivityEvent(
+        organization_id=doc.organization_id,
+        user_id=recipient.id,
+        user_role=recipient.role,
+        recipient_code=recipient.recipient_code,
+        recipient_name=recipient.full_name,
+        document_id=doc.id,
+        document_code=doc.document_code,
+        document_name=doc.title,
+        download_type=dl_type,
+        filename=payload.filename[:255],
+        file_extension=ext_str[:32],
+        byte_size=int(payload.file_size_bytes or 0),
+        sha256_hash=payload.sha256_hash,
+        storage_location=payload.storage_path[:255] if payload.storage_path else None,
+        save_status=save_status,
+        error_detail=payload.error_detail[:512] if payload.error_detail else None,
+        watermark_id=wm_id,
+        offline_event_id=payload.offline_event_id,
+    )
+    db.add(evt)
+    db.flush()
+
+    ledger_evt = (
+        "DOWNLOAD_FAILED"
+        if save_status == "FAILED"
+        else f"DOCUMENT_{dl_type}_DOWNLOADED"
+    )
+    record_activity(
+        db,
+        action=ledger_evt,
+        actor_id=recipient.id,
+        details={
+            "document_id": doc.id,
+            "document_code": doc.document_code,
+            "download_type": dl_type,
+            "save_status": save_status,
+            "filename": payload.filename,
+            "storage_path": payload.storage_path,
+            "file_size_bytes": payload.file_size_bytes,
+            "sha256_hash": payload.sha256_hash,
+            "watermark_id": wm_id,
+        },
+    )
+    append_ledger_block(
+        db,
+        event_type=ledger_evt,
+        event_ref=f"DL:{evt.id}",
+        document_id=doc.id,
+        actor_id=recipient.id,
+        payload={
+            "download_id": evt.id,
+            "organization_id": doc.organization_id,
+            "document_id": doc.id,
+            "document_code": doc.document_code,
+            "recipient_id": recipient.id,
+            "recipient_code": recipient.recipient_code,
+            "download_type": dl_type,
+            "save_status": save_status,
+            "filename": payload.filename,
+            "sha256_hash": payload.sha256_hash,
+        },
+    )
+    db.commit()
+    return {
+        "id": evt.id,
+        "document_id": evt.document_id,
+        "download_type": evt.download_type,
+        "save_status": evt.save_status,
+        "filename": evt.filename,
+        "created_at": evt.downloaded_at_utc.isoformat() if evt.downloaded_at_utc else None,
+    }
+
+
+class RecipientAccessRequestCreate(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/documents/{document_id}/access-request", status_code=status.HTTP_201_CREATED)
+def recipient_request_document_access(
+    document_id: str,
+    payload: RecipientAccessRequestCreate | None = None,
+    recipient: User = Depends(require_recipient),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Request Admin approval before decrypting an assigned encrypted document."""
+    from app.services.permission_service import request_document_access
+
+    return request_document_access(
+        db,
+        recipient=recipient,
+        document_id=document_id,
+        reason=payload.reason if payload else None,
+    )
+
+
+@router.get("/access-requests")
+def recipient_list_access_requests(
+    recipient: User = Depends(require_recipient),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """List the recipient's own document access permission requests."""
+    from app.services.permission_service import list_recipient_access_requests
+
+    return list_recipient_access_requests(db, recipient=recipient)

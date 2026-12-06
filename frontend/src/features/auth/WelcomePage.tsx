@@ -4,14 +4,12 @@ interface Props {
   onGetStarted: () => void;
   onSelectOfficer?: () => void;
   onSelectRecipient?: () => void;
-  onEnroll?: () => void;
 }
 
 export function WelcomePage({
   onGetStarted,
   onSelectOfficer,
   onSelectRecipient,
-  onEnroll,
 }: Props) {
   return (
     <section className="welcome-wrap">
@@ -43,11 +41,6 @@ export function WelcomePage({
           >
             Recipient Login
           </button>
-          {onEnroll && (
-            <button type="button" className="btn link" onClick={onEnroll}>
-              First-time recipient? Complete Enrollment
-            </button>
-          )}
         </div>
 
         <footer className="welcome-footer">Trusted by Organizations Worldwide</footer>

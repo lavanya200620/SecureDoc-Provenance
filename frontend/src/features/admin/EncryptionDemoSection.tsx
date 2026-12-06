@@ -405,6 +405,31 @@ export function EncryptionDemoSection({ documents }: Props) {
                 </section>
               ),
             },
+            {
+              id: "demo_decryption_flow",
+              label: "4. 14-Step Decryption & Protected Viewer Flow",
+              render: () => (
+                <section className="card stack">
+                  <h3>End-to-End Recipient Decryption &amp; Protected Viewer Flow</h3>
+                  <ol className="stack small" style={{ paddingLeft: "1.2rem" }}>
+                    <li>Recipient Authentication (Online JWT or Offline PBKDF2-SHA256 Verifier)</li>
+                    <li>Document Authorization &amp; Policy Check (Org Isolation, Not Revoked, Not Expired)</li>
+                    <li>Device &amp; Assigned Key Version Verification ({viewer.key_reference_id || "Assigned Key"})</li>
+                    <li>Offline Permission &amp; Expiry Enforcement</li>
+                    <li>Recipient-Specific X25519 Key-Envelope Retrieval ({(viewer.envelopes ?? []).length} envelope(s))</li>
+                    <li>Android Keystore / Secure Vault Private Key Unwrapping (Never Exposed)</li>
+                    <li>AES-256-GCM Authentication Tag Verification ({viewer.gcm_auth_tag_hex?.slice(0, 16) || "16-byte Tag"}...)</li>
+                    <li>In-Memory Plaintext Decryption (Zero Files Written to Downloads/Gallery)</li>
+                    <li>Restored Plaintext SHA-256 Computation ({selectedDoc.sha256_hash.slice(0, 20)}...)</li>
+                    <li>Comparison Against Signed Distribution Manifest</li>
+                    <li>Integrity Verification Result: {hashesMatch ? "MATCH VERIFIED" : "PENDING"}</li>
+                    <li>Ed25519-Signed Decryption Receipt Generation</li>
+                    <li>Tamper-Evident Provenance Ledger Block Append</li>
+                    <li>Launch Protected In-Memory Viewer (Android FLAG_SECURE + Dynamic Watermark)</li>
+                  </ol>
+                </section>
+              ),
+            },
           ]}
         />
       )}

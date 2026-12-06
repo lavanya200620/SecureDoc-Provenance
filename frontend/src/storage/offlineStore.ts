@@ -66,8 +66,15 @@ export class CorruptedDownloadError extends Error {
 export interface DownloadHistoryRecord {
   id: string;
   ownerKey: string;
-  roleFolder: "Officer_Admin" | "Recipient";
-  categoryFolder: "Encrypted" | "Decrypted";
+  roleFolder: "Officer_Admin" | "Recipient" | "ProvenanceGuard";
+  categoryFolder:
+    | "Encrypted"
+    | "Decrypted"
+    | "Reports"
+    | "Verification"
+    | "HashChain"
+    | "Leak_Evidence"
+    | "Verification_Reports";
   documentId: string;
   documentCode: string;
   documentTitle: string;
@@ -518,6 +525,15 @@ export const offlineStore = {
       `last_sync::${recipientCode}`
     );
     return rec?.value ?? null;
+  },
+
+  async saveSyncMeta(metaKey: string, value: string): Promise<void> {
+    await storePut("sync_meta", metaKey, { metaKey, value });
+  },
+
+  async getSyncMeta(metaKey: string): Promise<string | undefined> {
+    const rec = await storeGet<{ metaKey: string; value: string }>("sync_meta", metaKey);
+    return rec?.value;
   },
 
   async putKeyVaultEntry<T>(vaultKey: string, value: T): Promise<void> {

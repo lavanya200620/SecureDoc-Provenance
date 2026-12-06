@@ -222,3 +222,140 @@ class ProvenanceLedgerBlock(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
+
+
+class DecryptionActivityEvent(Base):
+    """Comprehensive Admin-auditable decryption & key tracking log (online + offline, success + failure)."""
+
+    __tablename__ = "decryption_activity"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    event_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    receipt_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("decryption_receipts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("organization_settings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    recipient_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    recipient_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    recipient_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    document_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    document_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    document_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    key_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("user_keys.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    key_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    key_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    key_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    device_reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    encryption_algorithm: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="AES-256-GCM"
+    )
+    decryption_result: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    failure_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    plaintext_sha256_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    receipt_signature_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    ledger_reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    is_offline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    is_suspicious: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    decrypted_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, index=True
+    )
+    synced_at_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DocumentExpiryExtension(Base):
+    """Signed & audited per-document expiry extension history."""
+
+    __tablename__ = "document_expiry_extensions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    document_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("organization_settings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    admin_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    original_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    previous_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    new_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    audit_signature: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, index=True
+    )
+
+
+class DownloadActivityEvent(Base):
+    """Tracks encrypted and decrypted document downloads across Admin and Recipients."""
+
+    __tablename__ = "download_activity"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    organization_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("organization_settings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    user_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    document_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    document_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    document_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    download_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # ENCRYPTED | DECRYPTED | REPORT_PDF
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_extension: Mapped[str] = mapped_column(String(32), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sha256_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    storage_location: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    save_status: Mapped[str] = mapped_column(String(24), nullable=False, default="SUCCESS", index=True)
+    error_detail: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    recipient_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    watermark_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    offline_event_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    downloaded_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, index=True
+    )
+
+
+class DocumentAccessRequest(Base):
+    """Per-document, per-recipient Admin approval workflow prior to decryption."""
+
+    __tablename__ = "document_access_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    organization_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("organization_settings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    document_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    recipient_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="PENDING", index=True
+    )  # PENDING | APPROVED | REJECTED | REVOKED | EXPIRED
+    reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    decided_by_admin_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, index=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    authorization_signature: Mapped[str | None] = mapped_column(String(128), nullable=True)

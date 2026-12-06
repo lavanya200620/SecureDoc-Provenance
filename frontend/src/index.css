@@ -1375,6 +1375,26 @@ body {
   }
 }
 
+.protected-watermark-banner {
+  background: rgba(18, 101, 216, 0.08);
+  border: 1px dashed #93c5fd;
+  color: #071b45;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: center;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.4rem;
+  margin-bottom: 0.5rem;
+  user-select: none;
+}
+
+@media print {
+  .protected-viewer-surface {
+    display: none !important;
+  }
+}
+
 @keyframes pgFadeSlide {
   from {
     opacity: 0.65;

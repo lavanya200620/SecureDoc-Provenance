@@ -128,6 +128,16 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
     # Both recipients decrypt their own watermarked derivative
     decrypted_copies: dict[str, bytes] = {}
     for rid, hdrs, priv in [(r1_id, r1_headers, r1_priv), (r2_id, r2_headers, r2_priv)]:
+        _req = client.post(
+            f"/api/v1/recipient/documents/{doc_id}/access-request",
+            headers=hdrs,
+            json={"reason": "Watermark test"},
+        ).json()
+        client.post(
+            f"/api/v1/admin/access-requests/{_req['id']}/decision",
+            headers=admin_headers,
+            json={"decision": "APPROVED"},
+        )
         pkg = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=hdrs).json()
         assert "watermark_status" not in pkg
         assert "watermark_id" not in pkg
@@ -212,6 +222,16 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
             json={"recipient_ids": [r1_id]},
         )
         assert enc_img_resp.status_code == 200, enc_img_resp.text
+        _req_img = client.post(
+            f"/api/v1/recipient/documents/{up_img['id']}/access-request",
+            headers=r1_headers,
+            json={"reason": "Watermark image test"},
+        ).json()
+        client.post(
+            f"/api/v1/admin/access-requests/{_req_img['id']}/decision",
+            headers=admin_headers,
+            json={"decision": "APPROVED"},
+        )
         pkg_img = client.get(
             f"/api/v1/recipient/documents/{up_img['id']}/package", headers=r1_headers
         ).json()

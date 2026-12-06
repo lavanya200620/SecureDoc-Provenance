@@ -68,3 +68,53 @@ def run_additive_migrations(engine: Engine) -> None:
                         key_row.assignment_status = "ASSIGNED"
 
             db.commit()
+
+    # Additive access-control columns on documents (Phase 10 & 13)
+    if inspector.has_table("documents"):
+        doc_cols = {col["name"] for col in inspector.get_columns("documents")}
+        doc_stmts: list[str] = []
+        if "expires_at" not in doc_cols:
+            doc_stmts.append("ALTER TABLE documents ADD COLUMN expires_at DATETIME")
+        if "original_expires_at" not in doc_cols:
+            doc_stmts.append("ALTER TABLE documents ADD COLUMN original_expires_at DATETIME")
+        if "max_access_attempts" not in doc_cols:
+            doc_stmts.append("ALTER TABLE documents ADD COLUMN max_access_attempts INTEGER")
+        if "failed_access_attempts" not in doc_cols:
+            doc_stmts.append(
+                "ALTER TABLE documents ADD COLUMN failed_access_attempts INTEGER NOT NULL DEFAULT 0"
+            )
+        if "access_revoked" not in doc_cols:
+            doc_stmts.append(
+                "ALTER TABLE documents ADD COLUMN access_revoked BOOLEAN NOT NULL DEFAULT 0"
+            )
+        if "access_revoked_at" not in doc_cols:
+            doc_stmts.append("ALTER TABLE documents ADD COLUMN access_revoked_at DATETIME")
+        if "access_revocation_reason" not in doc_cols:
+            doc_stmts.append(
+                "ALTER TABLE documents ADD COLUMN access_revocation_reason VARCHAR(255)"
+            )
+        if doc_stmts:
+            with engine.begin() as conn:
+                for stmt in doc_stmts:
+                    conn.execute(text(stmt))
+
+    # Additive download_activity tracking columns
+    if inspector.has_table("download_activity"):
+        dl_cols = {col["name"] for col in inspector.get_columns("download_activity")}
+        dl_stmts: list[str] = []
+        if "save_status" not in dl_cols:
+            dl_stmts.append(
+                "ALTER TABLE download_activity ADD COLUMN save_status VARCHAR(24) NOT NULL DEFAULT 'SUCCESS'"
+            )
+        if "error_detail" not in dl_cols:
+            dl_stmts.append("ALTER TABLE download_activity ADD COLUMN error_detail VARCHAR(512)")
+        if "recipient_name" not in dl_cols:
+            dl_stmts.append("ALTER TABLE download_activity ADD COLUMN recipient_name VARCHAR(255)")
+        if "watermark_id" not in dl_cols:
+            dl_stmts.append("ALTER TABLE download_activity ADD COLUMN watermark_id VARCHAR(64)")
+        if "offline_event_id" not in dl_cols:
+            dl_stmts.append("ALTER TABLE download_activity ADD COLUMN offline_event_id VARCHAR(64)")
+        if dl_stmts:
+            with engine.begin() as conn:
+                for stmt in dl_stmts:
+                    conn.execute(text(stmt))

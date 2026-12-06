@@ -70,6 +70,13 @@ class Document(Base):
     last_verification_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="UNVERIFIED", index=True
     )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    original_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    max_access_attempts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    failed_access_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    access_revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    access_revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    access_revocation_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now, index=True

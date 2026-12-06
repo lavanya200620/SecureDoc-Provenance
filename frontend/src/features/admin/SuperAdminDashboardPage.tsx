@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, superAdminApi } from "../../services/api";
 import type {
   AdminLoginHistoryEntry,
@@ -11,15 +11,57 @@ interface Props {
   user: AuthenticatedUser;
 }
 
-type SuperAdminSection = "overview" | "organizations" | "login_history" | "workflow";
+type SuperAdminSection =
+  | "overview"
+  | "organizations"
+  | "admins"
+  | "login_history"
+  | "activity"
+  | "workflow";
+
+interface OrgAdminRow {
+  id: string;
+  username: string;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  status: string;
+  organization_id: string | null;
+  organization_name: string;
+  industry_type: string;
+  last_login_at: string | null;
+  created_at: string | null;
+}
+
+interface PlatformActivityRow {
+  id: string;
+  action: string;
+  actor_id: string | null;
+  actor_name: string;
+  actor_role: string;
+  organization: string | null;
+  details: Record<string, unknown> | null;
+  created_at: string | null;
+}
 
 export function SuperAdminDashboardPage({ user }: Props) {
   const [activeSection, setActiveSection] = useState<SuperAdminSection>("overview");
   const [overview, setOverview] = useState<SuperAdminOverview | null>(null);
   const [organizations, setOrganizations] = useState<SuperAdminOrganization[]>([]);
   const [loginHistory, setLoginHistory] = useState<AdminLoginHistoryEntry[]>([]);
+  const [admins, setAdmins] = useState<OrgAdminRow[]>([]);
+  const [platformActivity, setPlatformActivity] = useState<PlatformActivityRow[]>([]);
   const [orgSearch, setOrgSearch] = useState("");
   const [historySearch, setHistorySearch] = useState("");
+  const [newAdminUsername, setNewAdminUsername] = useState("");
+  const [newAdminFullName, setNewAdminFullName] = useState("");
+  const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [newAdminPassword, setNewAdminPassword] = useState("");
+  const [newAdminOrgId, setNewAdminOrgId] = useState("");
+  const [newOrgName, setNewOrgName] = useState("");
+  const [newOrgIndustry, setNewOrgIndustry] = useState("Corporate");
+  const [adminSaving, setAdminSaving] = useState(false);
+  const [adminNotice, setAdminNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,14 +69,18 @@ export function SuperAdminDashboardPage({ user }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const [ov, orgs, hist] = await Promise.all([
+      const [ov, orgs, hist, admList, actList] = await Promise.all([
         superAdminApi.getOverview(),
         superAdminApi.listOrganizations(),
         superAdminApi.listLoginHistory(200),
+        superAdminApi.listAdmins(),
+        superAdminApi.listActivity(120),
       ]);
       setOverview(ov);
       setOrganizations(orgs);
       setLoginHistory(hist);
+      setAdmins(admList);
+      setPlatformActivity(actList);
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to load Super Admin platform data."
@@ -99,10 +145,24 @@ export function SuperAdminDashboardPage({ user }: Props) {
           </button>
           <button
             type="button"
+            className={`sidebar-link ${activeSection === "admins" ? "active" : ""}`}
+            onClick={() => setActiveSection("admins")}
+          >
+            Organization Admins
+          </button>
+          <button
+            type="button"
             className={`sidebar-link ${activeSection === "login_history" ? "active" : ""}`}
             onClick={() => setActiveSection("login_history")}
           >
             Admin Login History
+          </button>
+          <button
+            type="button"
+            className={`sidebar-link ${activeSection === "activity" ? "active" : ""}`}
+            onClick={() => setActiveSection("activity")}
+          >
+            Platform Activity
           </button>
           <button
             type="button"
@@ -332,6 +392,234 @@ export function SuperAdminDashboardPage({ user }: Props) {
                       </td>
                     </tr>
                   )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {!loading && activeSection === "admins" && (
+          <section className="card stack">
+            <div className="section-header">
+              <div>
+                <h2>Organization Admin Accounts ({admins.length})</h2>
+                <p className="muted">
+                  Create, assign, activate, or deactivate Organization Admin accounts.
+                </p>
+              </div>
+              <button type="button" className="btn secondary" onClick={() => void loadData()}>
+                Refresh
+              </button>
+            </div>
+            {adminNotice && <div className="alert success">{adminNotice}</div>}
+
+            <form
+              className="stack"
+              style={{ padding: "1rem", background: "#F8FBFF", borderRadius: "12px", border: "1px solid #C9E2F8" }}
+              onSubmit={async (e: FormEvent) => {
+                e.preventDefault();
+                setAdminSaving(true);
+                setError(null);
+                setAdminNotice(null);
+                try {
+                  await superAdminApi.createAdmin({
+                    username: newAdminUsername,
+                    full_name: newAdminFullName,
+                    password: newAdminPassword,
+                    email: newAdminEmail || null,
+                    organization_id: newAdminOrgId || null,
+                    organization_name: newAdminOrgId ? null : newOrgName,
+                    industry_type: newOrgIndustry,
+                  });
+                  setAdminNotice(`Created Organization Admin '${newAdminUsername}'.`);
+                  setNewAdminUsername("");
+                  setNewAdminFullName("");
+                  setNewAdminEmail("");
+                  setNewAdminPassword("");
+                  setNewOrgName("");
+                  await loadData();
+                } catch (err) {
+                  setError(err instanceof ApiError ? err.message : "Failed to create Admin account.");
+                } finally {
+                  setAdminSaving(false);
+                }
+              }}
+            >
+              <h4>Create Organization Admin</h4>
+              <div className="grid-two">
+                <label className="field">
+                  <span>Username *</span>
+                  <input
+                    type="text"
+                    value={newAdminUsername}
+                    onChange={(e) => setNewAdminUsername(e.target.value)}
+                    required
+                    minLength={3}
+                  />
+                </label>
+                <label className="field">
+                  <span>Full Name *</span>
+                  <input
+                    type="text"
+                    value={newAdminFullName}
+                    onChange={(e) => setNewAdminFullName(e.target.value)}
+                    required
+                    minLength={2}
+                  />
+                </label>
+                <label className="field">
+                  <span>Email</span>
+                  <input
+                    type="email"
+                    value={newAdminEmail}
+                    onChange={(e) => setNewAdminEmail(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Initial Password (min 8 chars) *</span>
+                  <input
+                    type="password"
+                    value={newAdminPassword}
+                    onChange={(e) => setNewAdminPassword(e.target.value)}
+                    required
+                    minLength={8}
+                  />
+                </label>
+                <label className="field">
+                  <span>Assign to Organization</span>
+                  <select
+                    value={newAdminOrgId}
+                    onChange={(e) => setNewAdminOrgId(e.target.value)}
+                  >
+                    <option value="">-- Create New Organization --</option>
+                    {organizations.map((org) => (
+                      <option key={org.id} value={org.id}>
+                        {org.organization_name} ({org.industry_type})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!newAdminOrgId && (
+                  <>
+                    <label className="field">
+                      <span>New Organization Name *</span>
+                      <input
+                        type="text"
+                        value={newOrgName}
+                        onChange={(e) => setNewOrgName(e.target.value)}
+                        required={!newAdminOrgId}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Industry</span>
+                      <select
+                        value={newOrgIndustry}
+                        onChange={(e) => setNewOrgIndustry(e.target.value)}
+                      >
+                        <option value="Corporate">Corporate</option>
+                        <option value="Government">Government</option>
+                        <option value="Defence">Defence</option>
+                        <option value="Healthcare">Healthcare</option>
+                        <option value="Education">Education</option>
+                        <option value="Banking">Banking</option>
+                        <option value="Legal">Legal</option>
+                        <option value="Research">Research</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+              </div>
+              <div>
+                <button type="submit" className="btn primary" disabled={adminSaving}>
+                  {adminSaving ? "Creating Admin..." : "Create Organization Admin"}
+                </button>
+              </div>
+            </form>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Admin</th>
+                    <th>Organization</th>
+                    <th>Industry</th>
+                    <th>Status</th>
+                    <th>Last Login</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {admins.map((a) => (
+                    <tr key={a.id}>
+                      <td>
+                        <strong>{a.full_name}</strong>
+                        <div className="mono small">{a.username}</div>
+                      </td>
+                      <td>{a.organization_name}</td>
+                      <td>{a.industry_type}</td>
+                      <td>
+                        <span className={`badge ${a.status === "ACTIVE" ? "active" : "revoked"}`}>
+                          {a.status}
+                        </span>
+                      </td>
+                      <td className="small">
+                        {a.last_login_at ? new Date(a.last_login_at).toLocaleString() : "Never"}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`btn small ${a.status === "ACTIVE" ? "danger" : "primary"}`}
+                          onClick={async () => {
+                            const nextStatus = a.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+                            await superAdminApi.updateAdminStatus(a.id, nextStatus);
+                            setAdminNotice(`Updated ${a.username} status to ${nextStatus}.`);
+                            await loadData();
+                          }}
+                        >
+                          {a.status === "ACTIVE" ? "Deactivate" : "Activate"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {!loading && activeSection === "activity" && (
+          <section className="card stack">
+            <div className="section-header">
+              <h2>Platform-Wide Organization Activity ({platformActivity.length})</h2>
+              <button type="button" className="btn secondary" onClick={() => void loadData()}>
+                Refresh
+              </button>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Action</th>
+                    <th>Actor</th>
+                    <th>Organization</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {platformActivity.map((ev) => (
+                    <tr key={ev.id}>
+                      <td className="small">
+                        {ev.created_at ? new Date(ev.created_at).toLocaleString() : "—"}
+                      </td>
+                      <td>
+                        <code>{ev.action}</code>
+                      </td>
+                      <td className="small">
+                        {ev.actor_name} ({ev.actor_role})
+                      </td>
+                      <td className="small">{ev.organization || "Platform"}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

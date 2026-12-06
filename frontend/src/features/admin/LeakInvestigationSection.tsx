@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { adminApi, ApiError } from "../../services/api";
+import { downloadService } from "../../services/downloadService";
 import type { LeakInvestigation } from "../../types/domain";
 
 export function LeakInvestigationSection() {
@@ -8,6 +9,8 @@ export function LeakInvestigationSection() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadHistory = useCallback(async () => {
@@ -64,14 +67,44 @@ export function LeakInvestigationSection() {
     }
   }
 
+  async function handleDownloadEvidencePdf(investigationId: string, code: string) {
+    setError(null);
+    setNotice(null);
+    setDownloadingPdfId(investigationId);
+    try {
+      const blob = await adminApi.downloadInvestigationReportPdf(investigationId);
+      const saved = await downloadService.saveBlobDownload({
+        ownerKey: "admin",
+        roleFolder: "ProvenanceGuard",
+        categoryFolder: "Verification_Reports",
+        documentId: investigationId,
+        documentCode: code,
+        documentTitle: `Leak Evidence Report ${code}`,
+        filename: `leak-evidence-${code}.pdf`,
+        mimeType: "application/pdf",
+        blob,
+      });
+      setNotice(`Evidence Report PDF saved: ${saved.storageLocation}${saved.filename}`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Failed to download PDF evidence report."
+      );
+    } finally {
+      setDownloadingPdfId(null);
+    }
+  }
+
   return (
     <section className="card span-full">
       <div className="section-head">
         <div>
-          <h3>Forensic Leak Investigation</h3>
+          <h3>Photographic Leak Verification &amp; Forensic Investigation</h3>
           <p className="muted">
-            Upload a suspected leaked document (PDF, PNG, JPEG) to extract and HMAC-verify
-            recipient-specific forensic watermarks.
+            Upload a suspected leaked photo, screenshot, or document (PDF, PNG, JPG, JPEG) to
+            verify embedded HMAC forensic watermarks, visible diagonal watermark labels/OCR, and
+            correlate with distribution &amp; decryption records.
           </p>
         </div>
         <button type="button" className="btn secondary" onClick={() => void loadHistory()}>
@@ -80,20 +113,22 @@ export function LeakInvestigationSection() {
       </div>
 
       {error && <div className="alert error">{error}</div>}
+      {notice && <div className="alert success">{notice}</div>}
 
       <form onSubmit={handleAnalyze} className="stack" style={{ marginBottom: "1rem" }}>
         <div className="grid-two">
           <label className="field">
-            <span>Suspected Leaked Document *</span>
+            <span>Suspected Leaked Photo / Screenshot / Document *</span>
             <input
               type="file"
+              accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
               required
             />
           </label>
           <div style={{ display: "flex", alignItems: "flex-end" }}>
             <button type="submit" className="btn primary" disabled={analyzing}>
-              {analyzing ? "Analyzing Watermark..." : "Analyze Suspected File"}
+              {analyzing ? "Analyzing Watermark & OCR..." : "Verify Leaked File"}
             </button>
           </div>
         </div>
@@ -101,25 +136,58 @@ export function LeakInvestigationSection() {
 
       {latestResult && (
         <div
-          className={`alert ${latestResult.outcome === "MATCH_FOUND" ? "success" : "error"}`}
+          className={`alert ${
+            latestResult.outcome === "MATCH_FOUND" || latestResult.outcome === "POSSIBLE_MATCH"
+              ? "success"
+              : "error"
+          }`}
           style={{ marginBottom: "1rem" }}
         >
           <div className="section-head">
-            <strong>
-              Investigation {latestResult.investigation_code}: {latestResult.outcome}
-            </strong>
-            <button
-              type="button"
-              className="btn small secondary"
-              onClick={() => void handleExport(latestResult.id, latestResult.investigation_code)}
-            >
-              Export Report
-            </button>
+            <div>
+              <strong>
+                Investigation {latestResult.investigation_code}: {latestResult.outcome}
+              </strong>
+              {typeof latestResult.evidence?.match_tier === "string" && (
+                <span className="badge active" style={{ marginLeft: "0.5rem" }}>
+                  {latestResult.evidence.match_tier} (
+                  {Math.round(
+                    Number(
+                      latestResult.evidence.matching_confidence ??
+                        latestResult.evidence.confidence ??
+                        0
+                    ) * 100
+                  )}
+                  %)
+                </span>
+              )}
+            </div>
+            <div className="inline-actions">
+              <button
+                type="button"
+                className="btn small primary"
+                disabled={downloadingPdfId === latestResult.id}
+                onClick={() =>
+                  void handleDownloadEvidencePdf(latestResult.id, latestResult.investigation_code)
+                }
+              >
+                {downloadingPdfId === latestResult.id
+                  ? "Generating PDF..."
+                  : "Download Evidence Report (.pdf)"}
+              </button>
+              <button
+                type="button"
+                className="btn small secondary"
+                onClick={() => void handleExport(latestResult.id, latestResult.investigation_code)}
+              >
+                Export JSON
+              </button>
+            </div>
           </div>
           <div className="mono-break">
             Suspected SHA-256: <code>{latestResult.suspected_sha256}</code>
           </div>
-          {latestResult.outcome === "MATCH_FOUND" && (
+          {(latestResult.outcome === "MATCH_FOUND" || latestResult.outcome === "POSSIBLE_MATCH") && (
             <div style={{ marginTop: "0.4rem" }}>
               <div>
                 <strong>Matched Document:</strong> {latestResult.matched_document_title} (
@@ -129,9 +197,26 @@ export function LeakInvestigationSection() {
                 <strong>Associated Recipient Copy:</strong> {latestResult.matched_recipient_name} (
                 <code>{latestResult.matched_recipient_code}</code>)
               </div>
+              {latestResult.extracted_watermark_id && (
+                <div>
+                  <strong>Watermark ID:</strong> <code>{latestResult.extracted_watermark_id}</code>
+                </div>
+              )}
               <div className="mono-break">
                 <strong>Manifest ID:</strong> <code>{latestResult.matched_manifest_id}</code>
               </div>
+              {typeof latestResult.evidence?.matched_key_id === "string" && (
+                <div className="mono-break">
+                  <strong>Key Used:</strong> <code>{latestResult.evidence.matched_key_id}</code> (v
+                  {String(latestResult.evidence.matched_key_version ?? "?")})
+                </div>
+              )}
+              {typeof latestResult.evidence?.matched_receipt_id === "string" && (
+                <div className="mono-break">
+                  <strong>Decryption Receipt:</strong>{" "}
+                  <code>{latestResult.evidence.matched_receipt_id}</code>
+                </div>
+              )}
             </div>
           )}
           <p className="muted" style={{ marginTop: "0.5rem", marginBottom: 0 }}>
@@ -184,13 +269,25 @@ export function LeakInvestigationSection() {
                   </td>
                   <td>{new Date(inv.created_at).toLocaleString()}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="btn small secondary"
-                      onClick={() => void handleExport(inv.id, inv.investigation_code)}
-                    >
-                      JSON
-                    </button>
+                    <div className="inline-actions" style={{ gap: "0.35rem" }}>
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        disabled={downloadingPdfId === inv.id}
+                        onClick={() =>
+                          void handleDownloadEvidencePdf(inv.id, inv.investigation_code)
+                        }
+                      >
+                        PDF
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        onClick={() => void handleExport(inv.id, inv.investigation_code)}
+                      >
+                        JSON
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

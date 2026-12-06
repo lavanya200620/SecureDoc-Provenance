@@ -129,6 +129,7 @@ def admin_encrypt_and_distribute(
         recipient_ids=payload.recipient_ids,
         key_ids=payload.key_ids,
         key_selections=payload.key_selections,
+        expires_at=payload.expires_at,
     )
 
 
@@ -184,6 +185,7 @@ def admin_download_encrypted_data(
 def admin_download_encrypted_report_pdf(
     document_id: str,
     recipient_id: str | None = Query(default=None),
+    include_full_ciphertext: bool = Query(default=False),
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -191,7 +193,11 @@ def admin_download_encrypted_report_pdf(
     from app.services.encrypted_report_pdf_service import generate_admin_encrypted_report_pdf
 
     filename, pdf_bytes = generate_admin_encrypted_report_pdf(
-        db, admin_user=admin_user, document_id=document_id, recipient_id=recipient_id
+        db,
+        admin_user=admin_user,
+        document_id=document_id,
+        recipient_id=recipient_id,
+        include_full_ciphertext=include_full_ciphertext,
     )
     return Response(
         content=pdf_bytes,

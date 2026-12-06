@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.v1.admin_decryption_activity import router as admin_decryption_activity_router
 from app.api.v1.admin_documents import router as admin_documents_router
 from app.api.v1.admin_investigations import router as admin_investigations_router
 from app.api.v1.admin_ledger import router as admin_ledger_router
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
     application.include_router(admin_recipients_router, prefix=settings.api_v1_prefix)
     application.include_router(admin_organization_router, prefix=settings.api_v1_prefix)
     application.include_router(admin_documents_router, prefix=settings.api_v1_prefix)
+    application.include_router(admin_decryption_activity_router, prefix=settings.api_v1_prefix)
     application.include_router(admin_investigations_router, prefix=settings.api_v1_prefix)
     application.include_router(admin_ledger_router, prefix=settings.api_v1_prefix)
     application.include_router(admin_reports_router, prefix=settings.api_v1_prefix)

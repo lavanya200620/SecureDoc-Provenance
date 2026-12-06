@@ -50,6 +50,9 @@ class DocumentOut(BaseModel):
     encrypted_sha256_hash: str | None
     encrypted_size_bytes: int | None
     encrypted_at: datetime | None
+    expires_at: datetime | None = None
+    original_expires_at: datetime | None = None
+    access_revoked: bool = False
     envelope_count: int = 0
     created_at: datetime
     updated_at: datetime
@@ -114,6 +117,10 @@ class DocumentEncryptDistributeRequest(BaseModel):
         default=None,
         description="Optional explicit key ID, version, and fingerprint assertions per recipient.",
     )
+    expires_at: datetime | None = Field(
+        default=None,
+        description="Optional timezone-aware UTC expiry timestamp for recipient access.",
+    )
 
 
 class DocumentVerificationOut(BaseModel):
@@ -148,6 +155,16 @@ class RecipientDocumentSummaryOut(BaseModel):
     key_id: str | None = None
     key_code: str | None = None
     key_version: int | None = None
+    expires_at: datetime | None = None
+    original_expires_at: datetime | None = None
+    access_revoked: bool = False
+    watermark_id: str | None = None
+    encrypted_size_bytes: int | None = None
+    encrypted_sha256_hash: str | None = None
+    permission_status: str = "NONE"
+    permission_request_id: str | None = None
+    permission_requested_at: datetime | None = None
+    permission_decided_at: datetime | None = None
 
 
 class RecipientKeyEnvelopeOut(BaseModel):
@@ -158,6 +175,16 @@ class RecipientKeyEnvelopeOut(BaseModel):
     key_id: str | None = None
     key_code: str | None = None
     key_version: int | None = None
+    expires_at: datetime | None = None
+    original_expires_at: datetime | None = None
+    access_revoked: bool = False
+    watermark_id: str | None = None
+    encrypted_size_bytes: int | None = None
+    encrypted_sha256_hash: str | None = None
+    permission_status: str = "NONE"
+    permission_request_id: str | None = None
+    permission_requested_at: datetime | None = None
+    permission_decided_at: datetime | None = None
     recipient_key_fingerprint: str
     key_wrap_algorithm: str
     ephemeral_public_key: str
@@ -182,6 +209,9 @@ class EncryptedDocumentPackageOut(BaseModel):
     encryption_nonce: str
     document_aad: str
     ciphertext_b64: str
+    expires_at: datetime | None = None
+    server_time_utc: datetime | None = None
+    authorization_signature: str | None = None
     envelope: RecipientKeyEnvelopeOut
 
 
