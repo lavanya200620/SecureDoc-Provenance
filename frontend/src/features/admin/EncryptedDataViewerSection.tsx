@@ -270,7 +270,15 @@ export function EncryptedDataViewerSection({ documents }: Props) {
             </div>
             <div>
               <span className="label">Encryption Algorithm</span>
-              <div>{viewer.encryption_algorithm || "Not Available"}</div>
+              <div>{viewer.encryption_algorithm || "AES-256-GCM"}</div>
+            </div>
+            <div>
+              <span className="label">Key Agreement &amp; KDF</span>
+              <div>X25519 + HKDF-SHA256</div>
+            </div>
+            <div>
+              <span className="label">Key Protection</span>
+              <div>Recipient-specific authenticated key wrapping</div>
             </div>
             <div>
               <span className="label">Key Reference ID</span>

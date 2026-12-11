@@ -389,6 +389,7 @@ def _upsert_recipient_device(
     device_identifier: str | None,
     device_name: str | None,
     platform: str,
+    device_fingerprint: str | None = None,
 ) -> None:
     if not device_identifier:
         return
@@ -409,12 +410,15 @@ def _upsert_recipient_device(
         existing.last_seen_at = now
         if device_name:
             existing.device_name = device_name.strip()
+        if device_fingerprint:
+            existing.device_fingerprint = device_fingerprint.strip()[:128]
     else:
         device = RecipientDevice(
             user_id=user.id,
             device_identifier=ident,
             device_name=(device_name or f"{platform} Client").strip(),
             platform=platform,
+            device_fingerprint=device_fingerprint.strip()[:128] if device_fingerprint else None,
             is_active=True,
             last_seen_at=now,
         )
@@ -424,7 +428,11 @@ def _upsert_recipient_device(
             action="DEVICE_REGISTERED",
             actor_id=user.id,
             target_user_id=user.id,
-            details={"device_identifier": ident, "platform": platform},
+            details={
+                "device_identifier": ident,
+                "platform": platform,
+                "device_fingerprint": device_fingerprint,
+            },
         )
 
 
@@ -507,6 +515,7 @@ def enroll_recipient(db: Session, payload: RecipientEnrollRequest) -> TokenRespo
         device_identifier=payload.device_identifier,
         device_name=payload.device_name,
         platform=payload.platform,
+        device_fingerprint=payload.device_fingerprint,
     )
 
     record_activity(
@@ -568,6 +577,7 @@ def authenticate_recipient(db: Session, payload: RecipientLoginRequest) -> Token
         device_identifier=payload.device_identifier,
         device_name=payload.device_name,
         platform=payload.platform,
+        device_fingerprint=payload.device_fingerprint,
     )
 
     record_activity(

@@ -233,6 +233,7 @@ export const authApi = {
     password: string;
     device_identifier?: string;
     device_name?: string;
+    device_fingerprint?: string;
     platform?: "WEB" | "ANDROID";
   }): Promise<TokenResponse> {
     return request<TokenResponse>("/auth/recipient/login", {
@@ -247,6 +248,7 @@ export const authApi = {
     new_password: string;
     device_identifier?: string;
     device_name?: string;
+    device_fingerprint?: string;
     platform?: "WEB" | "ANDROID";
   }): Promise<TokenResponse> {
     return request<TokenResponse>("/auth/recipient/enroll", {
@@ -365,6 +367,23 @@ export const adminApi = {
       throw new ApiError("Failed to download encrypted data report PDF.", res.status);
     }
     return res.blob();
+  },
+  getSecurityAnomalies(): Promise<{
+    total_anomalies: number;
+    alerts: Array<{
+      event_id: string;
+      anomaly_type: string;
+      recipient_code: string | null;
+      recipient_name: string | null;
+      document_code: string | null;
+      document_name: string | null;
+      decryption_result: string;
+      failure_reason: string | null;
+      device_reference?: string | null;
+      timestamp_ist: string;
+    }>;
+  }> {
+    return request("/admin/security-anomalies");
   },
   getDecryptionActivity(params?: {
     q?: string;

@@ -1129,6 +1129,24 @@ def encrypt_and_distribute_document(
             )
             db.add(env)
             db.flush()
+            append_ledger_block(
+                db,
+                event_type="RECIPIENT_KEY_PACKAGE_CREATED",
+                event_ref=f"KEYPKG_NEW:{env.id}",
+                document_id=doc.id,
+                actor_id=admin_user.id,
+                payload={
+                    "envelope_id": env.id,
+                    "organization_id": doc.organization_id,
+                    "document_id": doc.id,
+                    "document_code": doc.document_code,
+                    "recipient_id": rec.id,
+                    "recipient_code": rec.recipient_code,
+                    "key_id": active_key.id,
+                    "key_version": active_key.key_version,
+                    "key_wrap_algorithm": "X25519-HKDF-SHA256-AES-256-GCM",
+                },
+            )
 
             db.add(
                 DocumentDistribution(
@@ -1447,6 +1465,25 @@ def get_recipient_document_package(
     db.commit()
 
     verify_recipient_decryption_permission(db, recipient=recipient, doc=doc)
+    append_ledger_block(
+        db,
+        event_type="RECIPIENT_KEY_PACKAGE_RECOVERED",
+        event_ref=f"KEYPKG_REC:{envelope.id}:{secrets.token_hex(4)}",
+        document_id=doc.id,
+        actor_id=recipient.id,
+        payload={
+            "envelope_id": envelope.id,
+            "organization_id": doc.organization_id,
+            "document_id": doc.id,
+            "document_code": doc.document_code,
+            "recipient_id": recipient.id,
+            "recipient_code": recipient.recipient_code,
+            "key_id": envelope.key_id,
+            "key_version": envelope.key_version,
+            "key_wrap_algorithm": envelope.key_wrap_algorithm,
+        },
+    )
+    db.commit()
     server_now = _utc_now()
     exp_str = doc.expires_at.isoformat() if doc.expires_at else "NONE"
     srv_str = server_now.isoformat()

@@ -217,6 +217,48 @@ def wrap_dek_for_recipient(
     )
 
 
+def unwrap_dek_for_recipient(
+    *,
+    recipient_x25519_private_key_b64: str,
+    document_id: str,
+    recipient_id: str,
+    ephemeral_public_key_b64: str,
+    wrap_nonce_b64: str,
+    wrapped_dek_b64: str,
+    envelope_aad: str,
+) -> bytes:
+    """Recover a 256-bit DEK using recipient X25519 private key, HKDF-SHA256, and AES-256-GCM."""
+    try:
+        aad_obj = json.loads(envelope_aad)
+    except Exception as exc:
+        raise ValueError("Invalid envelope AAD metadata.") from exc
+    if isinstance(aad_obj, dict):
+        if aad_obj.get("document_id") and aad_obj.get("document_id") != document_id:
+            raise ValueError("Envelope AAD document_id mismatch.")
+        if aad_obj.get("recipient_id") and aad_obj.get("recipient_id") != recipient_id:
+            raise ValueError("Envelope AAD recipient_id mismatch.")
+
+    priv = X25519PrivateKey.from_private_bytes(base64.b64decode(recipient_x25519_private_key_b64))
+    eph_pub_raw = base64.b64decode(ephemeral_public_key_b64)
+    eph_pub = X25519PublicKey.from_public_bytes(eph_pub_raw)
+
+    shared_secret = priv.exchange(eph_pub)
+    kek = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=eph_pub_raw,
+        info=f"maritime-provenance-guard:dek-wrap:v1:{document_id}:{recipient_id}".encode(
+            "utf-8"
+        ),
+    ).derive(shared_secret)
+
+    return AESGCM(kek).decrypt(
+        base64.b64decode(wrap_nonce_b64),
+        base64.b64decode(wrapped_dek_b64),
+        envelope_aad.encode("utf-8"),
+    )
+
+
 def decrypt_document_package_offline(
     *,
     recipient_x25519_private_key_b64: str,
@@ -232,24 +274,14 @@ def decrypt_document_package_offline(
     expected_sha256: str,
 ) -> bytes:
     """Offline/client-side decryption & SHA-256 verification helper (never called with user keys on API)."""
-    priv = X25519PrivateKey.from_private_bytes(base64.b64decode(recipient_x25519_private_key_b64))
-    eph_pub_raw = base64.b64decode(ephemeral_public_key_b64)
-    eph_pub = X25519PublicKey.from_public_bytes(eph_pub_raw)
-
-    shared_secret = priv.exchange(eph_pub)
-    kek = HKDF(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=eph_pub_raw,
-        info=f"maritime-provenance-guard:dek-wrap:v1:{document_id}:{recipient_id}".encode(
-            "utf-8"
-        ),
-    ).derive(shared_secret)
-
-    dek = AESGCM(kek).decrypt(
-        base64.b64decode(wrap_nonce_b64),
-        base64.b64decode(wrapped_dek_b64),
-        envelope_aad.encode("utf-8"),
+    dek = unwrap_dek_for_recipient(
+        recipient_x25519_private_key_b64=recipient_x25519_private_key_b64,
+        document_id=document_id,
+        recipient_id=recipient_id,
+        ephemeral_public_key_b64=ephemeral_public_key_b64,
+        wrap_nonce_b64=wrap_nonce_b64,
+        wrapped_dek_b64=wrapped_dek_b64,
+        envelope_aad=envelope_aad,
     )
     plaintext = AESGCM(dek).decrypt(
         base64.b64decode(encryption_nonce_b64),

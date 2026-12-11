@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, superAdminApi } from "../../services/api";
+import { SecurityAnomaliesSection } from "./SecurityAnomaliesSection";
 import type {
   AdminLoginHistoryEntry,
   AuthenticatedUser,
@@ -17,6 +18,7 @@ type SuperAdminSection =
   | "admins"
   | "login_history"
   | "activity"
+  | "security_anomalies"
   | "workflow";
 
 interface OrgAdminRow {
@@ -163,6 +165,13 @@ export function SuperAdminDashboardPage({ user }: Props) {
             onClick={() => setActiveSection("activity")}
           >
             Platform Activity
+          </button>
+          <button
+            type="button"
+            className={`sidebar-link ${activeSection === "security_anomalies" ? "active" : ""}`}
+            onClick={() => setActiveSection("security_anomalies")}
+          >
+            Security Anomalies
           </button>
           <button
             type="button"
@@ -624,6 +633,10 @@ export function SuperAdminDashboardPage({ user }: Props) {
               </table>
             </div>
           </section>
+        )}
+
+        {!loading && activeSection === "security_anomalies" && (
+          <SecurityAnomaliesSection userRole={user.role} />
         )}
 
         {!loading && activeSection === "workflow" && (

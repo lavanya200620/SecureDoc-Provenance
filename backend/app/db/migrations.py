@@ -118,3 +118,12 @@ def run_additive_migrations(engine: Engine) -> None:
             with engine.begin() as conn:
                 for stmt in dl_stmts:
                     conn.execute(text(stmt))
+
+    # Additive device_fingerprint column on recipient_devices
+    if inspector.has_table("recipient_devices"):
+        rd_cols = {col["name"] for col in inspector.get_columns("recipient_devices")}
+        if "device_fingerprint" not in rd_cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE recipient_devices ADD COLUMN device_fingerprint VARCHAR(128)")
+                )

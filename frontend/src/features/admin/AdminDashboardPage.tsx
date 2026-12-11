@@ -20,6 +20,7 @@ import { AdminDocumentsSection } from "./AdminDocumentsSection";
 import { AdminKeyManagementSection } from "./AdminKeyManagementSection";
 import { CryptographicActivitySection } from "./CryptographicActivitySection";
 import { DecryptionActivitySection } from "./DecryptionActivitySection";
+import { SecurityAnomaliesSection } from "./SecurityAnomaliesSection";
 import { DistributionHistorySection } from "./DistributionHistorySection";
 import { EncryptedDataViewerSection } from "./EncryptedDataViewerSection";
 import { EncryptionDemoSection } from "./EncryptionDemoSection";
@@ -54,6 +55,7 @@ type AdminSectionId =
   | "verification"
   | "access_requests"
   | "decryption_tracking"
+  | "security_anomalies"
   | "download_activity"
   | "expiry"
   | "investigations"
@@ -77,6 +79,7 @@ const MAIN_NAV_ITEMS: Array<{ id: AdminSectionId; label: string }> = [
   { id: "verification", label: "Document Verification" },
   { id: "access_requests", label: "Document Access Permission Requests" },
   { id: "decryption_tracking", label: "Decryption Activity & Key Tracking" },
+  { id: "security_anomalies", label: "Security Anomalies" },
   { id: "download_activity", label: "Download Activity" },
   { id: "expiry", label: "Document Expiry Management" },
   { id: "investigations", label: "Photographic Leak Verification" },
@@ -1246,6 +1249,10 @@ export function AdminDashboardPage({
         {activeSection === "access_requests" && <AccessRequestsSection />}
 
         {activeSection === "decryption_tracking" && <DecryptionActivitySection />}
+
+        {activeSection === "security_anomalies" && (
+          <SecurityAnomaliesSection userRole={user.role} />
+        )}
 
         {activeSection === "download_activity" && <DownloadActivitySection />}
 

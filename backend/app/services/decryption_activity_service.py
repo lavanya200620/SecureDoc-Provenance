@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import secrets
 from xml.sax.saxutils import escape
@@ -9,12 +9,14 @@ from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.time_utils import format_ist
 from app.models.document import Document
 from app.models.provenance import DecryptionActivityEvent
 from app.models.user import User, UserKey
+from app.services.ledger_service import append_ledger_block
 
 
 def _utc_now() -> datetime:
@@ -53,6 +55,23 @@ def record_decryption_activity_event(
     resolved_key = key_row or (
         db.scalar(select(UserKey).where(UserKey.id == key_id)) if key_id else None
     )
+    evt_ts = decrypted_at_utc or _utc_now()
+    computed_suspicious = is_suspicious
+    if not computed_suspicious and decryption_result != "SUCCESS" and recipient is not None:
+        window_start = evt_ts - timedelta(minutes=15)
+        recent_failures = (
+            db.scalar(
+                select(func.count(DecryptionActivityEvent.id)).where(
+                    DecryptionActivityEvent.recipient_id == recipient.id,
+                    DecryptionActivityEvent.decryption_result != "SUCCESS",
+                    DecryptionActivityEvent.decrypted_at_utc >= window_start,
+                )
+            )
+            or 0
+        )
+        if recent_failures >= 2:
+            computed_suspicious = True
+
     row = DecryptionActivityEvent(
         event_id=eid,
         receipt_id=receipt_id,
@@ -77,13 +96,65 @@ def record_decryption_activity_event(
         receipt_signature_verified=receipt_signature_verified,
         ledger_reference=ledger_reference,
         is_offline=is_offline,
-        is_suspicious=is_suspicious,
-        decrypted_at_utc=decrypted_at_utc or _utc_now(),
+        is_suspicious=computed_suspicious,
+        decrypted_at_utc=evt_ts,
         synced_at_utc=synced_at_utc,
     )
     db.add(row)
     db.flush()
+    if computed_suspicious and not is_suspicious:
+        append_ledger_block(
+            db,
+            event_type="SECURITY_ANOMALY_DETECTED",
+            event_ref=f"ANOM:{eid}",
+            document_id=doc.id if doc else None,
+            actor_id=recipient.id if recipient else None,
+            payload={
+                "anomaly_type": "REPEATED_DECRYPTION_FAILURE",
+                "organization_id": row.organization_id,
+                "recipient_id": row.recipient_id,
+                "document_id": row.document_id,
+                "decryption_result": decryption_result,
+            },
+        )
     return row
+
+
+def detect_security_anomalies(db: Session, *, admin_user: User) -> dict:
+    """Summarize organization-scoped suspicious events & repeated-failure anomalies."""
+    stmt = select(DecryptionActivityEvent).where(
+        DecryptionActivityEvent.is_suspicious.is_(True)
+    )
+    if admin_user.organization_id is not None:
+        stmt = stmt.where(DecryptionActivityEvent.organization_id == admin_user.organization_id)
+    rows = db.scalars(stmt.order_by(DecryptionActivityEvent.decrypted_at_utc.desc()).limit(100)).all()
+    alerts = [
+        {
+            "event_id": r.event_id,
+            "anomaly_type": (
+                "REVOKED_ACCESS_ATTEMPT"
+                if r.decryption_result == "REVOKED"
+                else "ATTEMPT_LIMIT_EXCEEDED"
+                if r.decryption_result == "ATTEMPT_LIMIT_EXCEEDED"
+                else "PERMISSION_DENIED_ATTEMPT"
+                if r.decryption_result == "PERMISSION_DENIED"
+                else "REPEATED_DECRYPTION_FAILURE"
+            ),
+            "recipient_code": r.recipient_code,
+            "recipient_name": r.recipient_name,
+            "document_code": r.document_code,
+            "document_name": r.document_name,
+            "decryption_result": r.decryption_result,
+            "failure_reason": r.failure_reason,
+            "device_reference": r.device_reference,
+            "timestamp_ist": format_ist(r.decrypted_at_utc),
+        }
+        for r in rows
+    ]
+    return {
+        "total_anomalies": len(alerts),
+        "alerts": alerts,
+    }
 
 
 def query_admin_decryption_activity(

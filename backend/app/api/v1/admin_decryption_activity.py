@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import require_admin, require_admin_or_super_admin
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.document import Document
@@ -16,6 +16,7 @@ from app.models.user import User
 from app.services.audit_service import record_activity
 from app.services.ledger_service import append_ledger_block
 from app.services.decryption_activity_service import (
+    detect_security_anomalies,
     export_decryption_activity_csv,
     export_decryption_activity_pdf,
     query_admin_decryption_activity,
@@ -30,6 +31,15 @@ class DocumentAccessPolicyRequest(BaseModel):
     max_access_attempts: int | None = None
     access_revoked: bool = False
     access_revocation_reason: str | None = None
+
+
+@router.get("/security-anomalies")
+def admin_list_security_anomalies(
+    admin_user: User = Depends(require_admin_or_super_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List organization-scoped (or platform-wide for Super Admin) security anomaly alerts."""
+    return detect_security_anomalies(db, admin_user=admin_user)
 
 
 @router.get("/decryption-activity")

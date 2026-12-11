@@ -70,3 +70,23 @@ export function getOrCreateDeviceIdentifier(): string {
   }
   return id;
 }
+
+export async function computeDeviceFingerprint(): Promise<string> {
+  const deviceId = getOrCreateDeviceIdentifier();
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const screenInfo =
+    typeof screen !== "undefined" ? `${screen.width}x${screen.height}x${screen.colorDepth}` : "0x0";
+  const raw = [
+    deviceId,
+    navigator.platform || "unknown",
+    navigator.language || "en",
+    tz,
+    screenInfo,
+    String(navigator.hardwareConcurrency || 0),
+  ].join("|");
+  const bytes = new TextEncoder().encode(raw);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}

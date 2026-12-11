@@ -180,6 +180,7 @@ class RecipientDevice(Base):
     device_identifier: Mapped[str] = mapped_column(String(128), nullable=False)
     device_name: Mapped[str] = mapped_column(String(128), nullable=False)
     platform: Mapped[str] = mapped_column(String(32), nullable=False, default="WEB")
+    device_fingerprint: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now

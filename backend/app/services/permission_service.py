@@ -368,6 +368,16 @@ def verify_recipient_decryption_permission(
         denial_reason = "Valid signed Admin approval is required before decryption."
 
     if denial_reason is not None:
+        from app.services.decryption_activity_service import record_decryption_activity_event
+
+        record_decryption_activity_event(
+            db,
+            recipient=recipient,
+            doc=doc,
+            decryption_result="PERMISSION_DENIED",
+            failure_reason=denial_reason,
+            is_suspicious=True,
+        )
         append_ledger_block(
             db,
             event_type="UNAUTHORIZED_DECRYPTION_ATTEMPT",

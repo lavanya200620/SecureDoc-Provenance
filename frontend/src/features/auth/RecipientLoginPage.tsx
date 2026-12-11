@@ -7,7 +7,7 @@ import {
   getConfiguredMobileServerUrl,
   setConfiguredMobileServerUrl,
 } from "../../services/api";
-import { getOrCreateDeviceIdentifier } from "../../services/authStorage";
+import { computeDeviceFingerprint, getOrCreateDeviceIdentifier } from "../../services/authStorage";
 import { offlineAuth } from "../../services/offlineAuth";
 import { offlineEngine } from "../../services/offlineEngine";
 import type { PublicOrganizationOption, TokenResponse } from "../../types/domain";
@@ -67,12 +67,14 @@ export function RecipientLoginPage({ onSuccess, onNavigate }: Props) {
     setError(null);
     setLoading(true);
     try {
+      const deviceFingerprint = await computeDeviceFingerprint().catch(() => undefined);
       const session = await authApi.recipientLogin({
         organization_id: orgId,
         recipient_id: recipientId,
         password,
         device_identifier: getOrCreateDeviceIdentifier(),
         device_name: navigator.userAgent.includes("Android") ? "Android Device" : "Web Client",
+        device_fingerprint: deviceFingerprint,
         platform: navigator.userAgent.includes("Android") ? "ANDROID" : "WEB",
       });
       void offlineEngine.cacheAccountCredentials(session.user, password).catch(() => undefined);

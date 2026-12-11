@@ -96,6 +96,16 @@ def require_super_admin(auth: AuthContext = Depends(get_auth_context)) -> User:
     return auth.user
 
 
+def require_admin_or_super_admin(auth: AuthContext = Depends(get_auth_context)) -> User:
+    """Enforce Organization Admin (ADMIN) or Super Admin (SUPER_ADMIN) role."""
+    if auth.user.role not in ("ADMIN", "SUPER_ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin or Super Admin privileges required.",
+        )
+    return auth.user
+
+
 def require_recipient(auth: AuthContext = Depends(get_auth_context)) -> User:
     """Enforce Authorized Recipient (RECIPIENT) role on protected endpoints."""
     if auth.user.role != "RECIPIENT":

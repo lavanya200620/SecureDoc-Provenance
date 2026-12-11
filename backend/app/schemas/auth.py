@@ -50,6 +50,7 @@ class RecipientLoginRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     device_identifier: str | None = Field(default=None, max_length=128)
     device_name: str | None = Field(default=None, max_length=128)
+    device_fingerprint: str | None = Field(default=None, max_length=128)
     platform: Literal["WEB", "ANDROID"] = "WEB"
 
 
@@ -60,6 +61,7 @@ class RecipientEnrollRequest(BaseModel):
     new_password: str = Field(min_length=10, max_length=128)
     device_identifier: str | None = Field(default=None, max_length=128)
     device_name: str | None = Field(default=None, max_length=128)
+    device_fingerprint: str | None = Field(default=None, max_length=128)
     platform: Literal["WEB", "ANDROID"] = "WEB"
 
 
