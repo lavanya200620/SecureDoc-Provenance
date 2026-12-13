@@ -884,17 +884,6 @@ export const recipientApi = {
     }
     return res.blob();
   },
-  async downloadEncryptedReportPdf(documentId: string): Promise<Blob> {
-    const token = getStoredToken();
-    const res = await fetch(
-      `${getApiBaseUrl()}/recipient/documents/${encodeURIComponent(documentId)}/encrypted-report-pdf`,
-      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
-    );
-    if (!res.ok) {
-      throw new ApiError("Failed to download encrypted data report PDF.", res.status);
-    }
-    return res.blob();
-  },
   submitReceipt(payload: DecryptionReceiptCreate): Promise<DecryptionReceiptOut> {
     return request<DecryptionReceiptOut>("/recipient/receipts", {
       method: "POST",

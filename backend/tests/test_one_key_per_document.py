@@ -98,7 +98,7 @@ def test_one_key_per_document_enforcement_and_historical_decryption(
     enc_a = client.post(
         f"/api/v1/admin/documents/{doc_a['id']}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_a["id"]}}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_a["id"]}}},
     )
     assert enc_a.status_code == 200, enc_a.text
 
@@ -121,7 +121,7 @@ def test_one_key_per_document_enforcement_and_historical_decryption(
     reuse_attempt = client.post(
         f"/api/v1/admin/documents/{doc_b['id']}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_a["id"]}}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_a["id"]}}},
     )
     assert reuse_attempt.status_code == 409
     assert (
@@ -148,7 +148,7 @@ def test_one_key_per_document_enforcement_and_historical_decryption(
     enc_b = client.post(
         f"/api/v1/admin/documents/{doc_b['id']}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_b["id"]}}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_b["id"]}}},
     )
     assert enc_b.status_code == 200, enc_b.text
 

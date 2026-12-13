@@ -89,7 +89,7 @@ def test_complete_end_to_end_encryption_download_verify_and_decryption(
     enc_resp = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_id}}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_id}}},
     )
     assert enc_resp.status_code == 200, enc_resp.text
 

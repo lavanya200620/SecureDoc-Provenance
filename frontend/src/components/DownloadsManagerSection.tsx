@@ -9,6 +9,7 @@ interface Props {
   subtitle: string;
   onDownloadAgain?: (record: DownloadHistoryRecord) => Promise<void>;
   onOpenEncrypted?: (record: DownloadHistoryRecord) => Promise<void> | void;
+  allowReports?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -24,6 +25,7 @@ export function DownloadsManagerSection({
   subtitle,
   onDownloadAgain,
   onOpenEncrypted,
+  allowReports = true,
 }: Props) {
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState<"Encrypted" | "Decrypted" | "Verification_Reports">("Encrypted");
@@ -152,7 +154,7 @@ export function DownloadsManagerSection({
         >
           Decrypted Downloads ({decryptedRecords.length})
         </button>
-        {reportRecords.length > 0 && (
+        {allowReports && reportRecords.length > 0 && (
           <button
             type="button"
             className={`btn small ${activeCategory === "Verification_Reports" ? "primary" : "secondary"}`}
@@ -179,7 +181,7 @@ export function DownloadsManagerSection({
           Download/ProvenanceGuard/{activeCategory}/
         </span>{" "}
         {activeCategory === "Decrypted"
-          ? "• Contains verified, recipient-watermarked decrypted originals."
+          ? "• Contains verified decrypted originals."
           : "• Encrypted .enc packages open securely inside ProvenanceGuard."}
       </div>
 

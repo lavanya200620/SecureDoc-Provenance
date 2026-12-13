@@ -5,6 +5,7 @@ import hashlib
 import hmac
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin, require_admin_or_super_admin
@@ -267,6 +268,17 @@ def admin_update_document_expiry(
         doc.original_expires_at = prev_exp if prev_exp is not None else new_exp_naive
 
     doc.expires_at = new_exp_naive
+    if new_exp_naive is not None:
+        from app.models.provenance import DocumentAccessRequest
+
+        approved_reqs = db.scalars(
+            select(DocumentAccessRequest).where(
+                DocumentAccessRequest.document_id == doc.id,
+                DocumentAccessRequest.status == "APPROVED",
+            )
+        ).all()
+        for req_row in approved_reqs:
+            req_row.expires_at = new_exp_naive
     if payload.revoke_access is not None:
         doc.access_revoked = payload.revoke_access
         doc.access_revoked_at = now_aware if payload.revoke_access else None

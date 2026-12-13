@@ -168,7 +168,7 @@ def test_recipient_direct_login_edit_watermarks_and_encrypted_viewer(client: Tes
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [r1_id, r2_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id, r2_id]},
     )
     assert enc.status_code == 200, enc.text
     detail = enc.json()

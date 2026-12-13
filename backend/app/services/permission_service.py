@@ -283,6 +283,19 @@ def decide_access_request(
     recipient = db.scalar(select(User).where(User.id == req.recipient_id))
 
     now = utc_now()
+    if decision == "APPROVED":
+        if doc is not None and getattr(doc, "access_revoked", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot approve access for a revoked document.",
+            )
+        if doc is not None and getattr(doc, "expires_at", None) is not None:
+            doc_exp = ensure_utc(doc.expires_at)
+            if doc_exp is not None and now > doc_exp:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot approve access for an expired document. Extend the document expiry first.",
+                )
     clean_reason = reason.strip()[:512] if reason and reason.strip() else None
     req.status = decision
     req.decision_reason = clean_reason

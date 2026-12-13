@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, superAdminApi } from "../../services/api";
+import { LeakInvestigationSection } from "./LeakInvestigationSection";
 import { SecurityAnomaliesSection } from "./SecurityAnomaliesSection";
 import type {
   AdminLoginHistoryEntry,
@@ -19,6 +20,7 @@ type SuperAdminSection =
   | "login_history"
   | "activity"
   | "security_anomalies"
+  | "leak_verification"
   | "workflow";
 
 interface OrgAdminRow {
@@ -172,6 +174,13 @@ export function SuperAdminDashboardPage({ user }: Props) {
             onClick={() => setActiveSection("security_anomalies")}
           >
             Security Anomalies
+          </button>
+          <button
+            type="button"
+            className={`sidebar-link ${activeSection === "leak_verification" ? "active" : ""}`}
+            onClick={() => setActiveSection("leak_verification")}
+          >
+            Photographic Leak Verification
           </button>
           <button
             type="button"
@@ -638,6 +647,8 @@ export function SuperAdminDashboardPage({ user }: Props) {
         {!loading && activeSection === "security_anomalies" && (
           <SecurityAnomaliesSection userRole={user.role} />
         )}
+
+        {!loading && activeSection === "leak_verification" && <LeakInvestigationSection />}
 
         {!loading && activeSection === "workflow" && (
           <section className="card stack">

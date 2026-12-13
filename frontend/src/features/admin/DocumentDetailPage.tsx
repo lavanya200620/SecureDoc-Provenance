@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi, ApiError } from "../../services/api";
+import {
+  formatIstShort,
+  formatRemainingValidity,
+  istInputToUtcIso,
+  utcIsoToIstInput,
+} from "../../utils/timeIst";
 import type {
   AdminKeyManagementItem,
   DocumentDetail,
@@ -127,10 +133,15 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
       };
     }
 
+    const expiresAtIso = istInputToUtcIso(expiresAtInput);
+    if (!expiresAtIso || Date.parse(expiresAtIso) <= Date.now()) {
+      setError("Please select a valid future Document Expiry Date and Time (IST).");
+      return;
+    }
+
     setEncrypting(true);
     setError(null);
     try {
-      const expiresAtIso = expiresAtInput ? new Date(expiresAtInput).toISOString() : null;
       const updated = await adminApi.encryptAndDistribute(
         documentId,
         selectedRecipientIds,
@@ -226,8 +237,17 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
             <strong className="kpi-value">{detail.envelopes.length}</strong>
           </div>
           <div className="kpi">
-            <span className="kpi-label">Upload Date</span>
-            <strong className="kpi-value">{new Date(doc.created_at).toLocaleString()}</strong>
+            <span className="kpi-label">Upload Date (IST)</span>
+            <strong className="kpi-value">{formatIstShort(doc.created_at)}</strong>
+          </div>
+          <div className="kpi">
+            <span className="kpi-label">Access Expiry (IST)</span>
+            <strong className="kpi-value">
+              {doc.expires_at ? formatIstShort(doc.expires_at) : "Pending Admin Expiry"}
+            </strong>
+            {doc.expires_at && (
+              <span className="muted small">{formatRemainingValidity(doc.expires_at)}</span>
+            )}
           </div>
         </div>
       </section>
@@ -521,10 +541,12 @@ export function DocumentDetailPage({ documentId, onBack }: Props) {
                     );
                   })}
                 </ul>
-                <label className="field" style={{ maxWidth: "320px" }}>
-                  <span>Document Access Expiry (Optional, UTC)</span>
+                <label className="field" style={{ maxWidth: "340px" }}>
+                  <span>Document Expiry Date &amp; Time (IST &mdash; Required)</span>
                   <input
                     type="datetime-local"
+                    required
+                    min={utcIsoToIstInput(new Date())}
                     value={expiresAtInput}
                     onChange={(e) => setExpiresAtInput(e.target.value)}
                   />

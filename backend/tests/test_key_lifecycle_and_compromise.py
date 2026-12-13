@@ -169,7 +169,7 @@ def test_key_lifecycle_aad_rotation_compromise_and_reports(client: TestClient) -
     dist1 = client.post(
         f"/api/v1/admin/documents/{doc1_id}/encrypt",
         headers=hdr_a,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     )
     assert dist1.status_code == 200, dist1.text
 
@@ -252,7 +252,7 @@ def test_key_lifecycle_aad_rotation_compromise_and_reports(client: TestClient) -
     dist2 = client.post(
         f"/api/v1/admin/documents/{doc2_id}/encrypt",
         headers=hdr_a,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     )
     assert dist2.status_code == 200
 
@@ -294,7 +294,7 @@ def test_key_lifecycle_aad_rotation_compromise_and_reports(client: TestClient) -
     dist3_blocked = client.post(
         f"/api/v1/admin/documents/{doc3_id}/encrypt",
         headers=hdr_a,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     )
     assert dist3_blocked.status_code == 409
 

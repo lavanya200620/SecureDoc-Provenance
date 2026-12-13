@@ -120,7 +120,7 @@ def test_multi_recipient_watermark_encryption_viewer_cross_decryption_and_report
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_hdr,
-        json={
+        json={"expires_at": "2099-12-31T18:00:00Z", 
             "recipient_ids": [ra_id, rb_id, rc_id],
             "key_ids": {ra_id: ka_id, rb_id: kb_id, rc_id: kc_id},
         },
@@ -136,7 +136,7 @@ def test_multi_recipient_watermark_encryption_viewer_cross_decryption_and_report
     dup_enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_hdr,
-        json={"recipient_ids": [ra_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [ra_id]},
     )
     assert dup_enc.status_code == 409
 

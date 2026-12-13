@@ -130,10 +130,21 @@ def test_batch_sync_idempotency_conflicts_and_revocation(
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     ).json()
-    doc_sha = enc["document"]["sha256_hash"]
-    enc_sha = enc["document"]["encrypted_sha256_hash"]
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc_id}/access-request",
+        headers=rec_headers,
+        json={"reason": "Sync receipt test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED"},
+    )
+    pkg = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=rec_headers).json()
+    doc_sha = pkg["sha256_hash"]
+    enc_sha = pkg["encrypted_sha256_hash"]
 
     # 1. Out-of-order batch [seq=2, seq=1] -> sorted & both synced
     r1 = _make_receipt(

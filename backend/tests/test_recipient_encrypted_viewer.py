@@ -111,7 +111,7 @@ def test_recipient_encrypted_viewer_download_isolation_and_decrypt(client: TestC
     dist = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=hdr_admin,
-        json={"recipient_ids": [rec_a_id], "key_ids": {rec_a_id: key_a["id"]}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_a_id], "key_ids": {rec_a_id: key_a["id"]}},
     )
     assert dist.status_code == 200
 
@@ -123,9 +123,12 @@ def test_recipient_encrypted_viewer_download_isolation_and_decrypt(client: TestC
     vdata = viewer_res.json()
     assert vdata["is_decrypted"] is False
     assert vdata["integrity_verified"] is True
-    assert vdata["encryption_algorithm"] == "AES-256-GCM"
-    assert vdata["key_id"] == key_a["id"]
-    assert vdata["key_version"] == key_a["key_version"]
+    assert vdata["encryption_algorithm"] is None
+    assert vdata["key_id"] is None
+    assert vdata["key_version"] is None
+    assert vdata["encryption_nonce"] is None
+    assert vdata["gcm_auth_tag_hex"] is None
+    assert vdata["encrypted_sha256"] is None
     assert vdata["ciphertext_preview_hex"]
     assert vdata["ciphertext_preview_b64"]
     # Never exposes plaintext, private keys, or watermark attribution metadata

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { adminApi, ApiError } from "../../services/api";
 import type { DocumentItem, RecipientSummary } from "../../types/domain";
+import { formatIstShort } from "../../utils/timeIst";
 
 interface Props {
   recipients: RecipientSummary[];
@@ -240,9 +241,15 @@ export function AdminDocumentsSection({
                       <span className="muted">{doc.uploader_full_name}</span>
                     </td>
                     <td>
-                      {doc.assigned_recipient_code
-                        ? `${doc.assigned_recipient_name} (${doc.assigned_recipient_code})`
-                        : "Unassigned"}
+                      <div>
+                        {doc.assigned_recipient_code
+                          ? `${doc.assigned_recipient_name} (${doc.assigned_recipient_code})`
+                          : "Unassigned"}
+                      </div>
+                      <span className="muted small">
+                        Expiry:{" "}
+                        {doc.expires_at ? formatIstShort(doc.expires_at) : "Pending Admin Expiry"}
+                      </span>
                     </td>
                     <td>
                       <span

@@ -110,7 +110,7 @@ def _setup_user_and_doc(client: TestClient, code: str, payload: bytes):
     enc_resp = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_id}}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id], "key_selections": {rec_id: {"key_id": key_id}}},
     )
     assert enc_resp.status_code == 200, enc_resp.text
     return admin_headers, rec_id, rec_headers, enc_priv, doc_id, up.json()
@@ -180,7 +180,8 @@ def test_encrypted_data_report_pdf_contents_security_and_pagination(
     )
     assert unauth.status_code in (403, 404)
 
-    # 4. After verified decryption receipt, Section E reports MATCH VERIFIED
+    # 4. Recipient cannot download the encrypted data PDF report (403 Forbidden),
+    #    while Admin can still download it and observe MATCH VERIFIED after receipt.
     dev = RecipientDevice(
         user_id=rec_id,
         device_identifier="dev-pdf-test-01",
@@ -213,18 +214,34 @@ def test_encrypted_data_report_pdf_contents_security_and_pagination(
         f"/api/v1/recipient/documents/{doc_id}/encrypted-report-pdf",
         headers=rec_headers,
     )
-    assert rec_pdf.status_code == 200
-    rec_extracted = _extract_pdf_text(rec_pdf.content)
-    assert "MATCH VERIFIED" in rec_extracted
+    assert rec_pdf.status_code == 403
+
+    admin_pdf_after = client.get(
+        f"/api/v1/admin/documents/{doc_id}/encrypted-report-pdf?recipient_id={rec_id}",
+        headers=admin_headers,
+    )
+    assert admin_pdf_after.status_code == 200
+    admin_extracted = _extract_pdf_text(admin_pdf_after.content)
+    assert "MATCH VERIFIED" in admin_extracted
 
     # 5. Tampered ciphertext on disk is reported as TAMPERED / HASH MISMATCH
-    doc_row = db_session.scalar(select(Document).where(Document.id == doc_id))
-    assert doc_row is not None
-    storage_dir = os.path.dirname(os.path.abspath(doc_row.storage_filename))
-    # Locate the actual file in backend storage
+    from app.models.provenance import DocumentWatermark
     from app.services.document_service import _safe_storage_path
 
-    enc_path = _safe_storage_path(doc_row.storage_filename)
+    doc_row = db_session.scalar(select(Document).where(Document.id == doc_id))
+    assert doc_row is not None
+    wm_row = db_session.scalar(
+        select(DocumentWatermark).where(
+            DocumentWatermark.document_id == doc_id,
+            DocumentWatermark.recipient_id == rec_id,
+        )
+    )
+    target_storage = (
+        wm_row.derivative_storage_filename
+        if wm_row and wm_row.derivative_storage_filename
+        else doc_row.storage_filename
+    )
+    enc_path = _safe_storage_path(target_storage)
     orig_bytes = enc_path.read_bytes()
     try:
         tampered = bytearray(orig_bytes)
@@ -242,12 +259,12 @@ def test_encrypted_data_report_pdf_contents_security_and_pagination(
 
 
 def test_recipient_encrypted_viewer_and_report_pdf_route_parity(client: TestClient) -> None:
-    """Verify /encrypted-viewer and /encrypted-report-pdf share identical auth & artifact lookup."""
+    """Verify /encrypted-viewer works for assigned recipient while /encrypted-report-pdf is 403 for recipients."""
     admin_headers, _rec_id, rec_headers, _priv, doc_id, doc_meta = _setup_user_and_doc(
         client, "REC-PDF-PARITY-01", b"Parity check payload"
     )
 
-    # 1. Both viewer and PDF report succeed for the assigned recipient
+    # 1. Viewer succeeds for the assigned recipient; PDF report is forbidden (403) for recipients
     viewer_resp = client.get(
         f"/api/v1/recipient/documents/{doc_id}/encrypted-viewer",
         headers=rec_headers,
@@ -258,14 +275,18 @@ def test_recipient_encrypted_viewer_and_report_pdf_route_parity(client: TestClie
         f"/api/v1/recipient/documents/{doc_id}/encrypted-report-pdf",
         headers=rec_headers,
     )
-    assert pdf_resp.status_code == 200
-    assert pdf_resp.headers["content-type"] == "application/pdf"
-    assert f'{doc_meta["document_code"]}-REC-PDF-PARITY-01-encrypted-report.pdf' in pdf_resp.headers.get(
-        "content-disposition", ""
-    )
-    assert pdf_resp.content.startswith(b"%PDF-")
+    assert pdf_resp.status_code == 403
 
-    # 2. Unassigned recipient in the SAME organization receives 403 Forbidden
+    # Admin PDF download succeeds
+    admin_pdf_resp = client.get(
+        f"/api/v1/admin/documents/{doc_id}/encrypted-report-pdf",
+        headers=admin_headers,
+    )
+    assert admin_pdf_resp.status_code == 200
+    assert admin_pdf_resp.headers["content-type"] == "application/pdf"
+    assert admin_pdf_resp.content.startswith(b"%PDF-")
+
+    # 2. Unassigned recipient in the SAME organization also receives 403 Forbidden
     other_rec = client.post(
         "/api/v1/admin/recipients",
         headers=admin_headers,
@@ -289,9 +310,9 @@ def test_recipient_encrypted_viewer_and_report_pdf_route_parity(client: TestClie
     )
     assert unauth_pdf.status_code == 403
 
-    # 3. Non-existent document ID returns 404 Not Found
+    # 3. Recipient calling non-existent document ID on PDF report still gets 403 Forbidden
     missing_pdf = client.get(
         "/api/v1/recipient/documents/00000000-0000-0000-0000-000000000000/encrypted-report-pdf",
         headers=rec_headers,
     )
-    assert missing_pdf.status_code == 404
+    assert missing_pdf.status_code == 403

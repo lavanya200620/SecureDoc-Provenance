@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.time_utils import ensure_utc
 from app.models.audit import ActivityLog
 from app.models.document import Document, DocumentDistribution, DocumentKeyEnvelope
 from app.models.provenance import (
@@ -49,7 +50,13 @@ from app.services.audit_service import record_activity
 from app.services.crypto_service import encrypt_document_bytes, wrap_dek_for_recipient
 from app.services.ledger_service import append_ledger_block
 from app.services.provenance_service import create_and_sign_distribution_manifest, get_manifest_out
-from app.services.watermark_service import build_watermark_token, embed_forensic_watermark
+from app.services.watermark_service import (
+    WATERMARK_MAC_BITS,
+    WATERMARK_VERSION,
+    build_encrypted_forensic_references,
+    embed_forensic_watermark,
+    generate_opaque_watermark_token,
+)
 
 ALLOWED_EXTENSIONS: dict[str, str] = {
     "pdf": "application/pdf",
@@ -234,8 +241,8 @@ def _to_document_out(doc: Document) -> DocumentOut:
         encrypted_sha256_hash=doc.encrypted_sha256_hash,
         encrypted_size_bytes=doc.encrypted_size_bytes,
         encrypted_at=doc.encrypted_at,
-        expires_at=doc.expires_at,
-        original_expires_at=doc.original_expires_at,
+        expires_at=ensure_utc(doc.expires_at),
+        original_expires_at=ensure_utc(doc.original_expires_at),
         access_revoked=bool(doc.access_revoked),
         envelope_count=len(active_envelopes),
         created_at=doc.created_at,
@@ -892,6 +899,18 @@ def encrypt_and_distribute_document(
     enc_path.write_bytes(enc_result.ciphertext)
     created_enc_paths: list[Path] = [enc_path]
 
+    forensic_ref_filename: str | None = None
+    forensic_ref_blob = build_encrypted_forensic_references(
+        plaintext_bytes,
+        file_extension=doc.file_extension,
+        document_id=doc.id,
+    )
+    if forensic_ref_blob is not None:
+        forensic_ref_filename = f"{uuid.uuid4()}.fref"
+        fref_path = _safe_storage_path(forensic_ref_filename)
+        fref_path.write_bytes(forensic_ref_blob)
+        created_enc_paths.append(fref_path)
+
     now = _utc_now()
     try:
         doc.storage_filename = enc_storage_filename
@@ -903,21 +922,25 @@ def encrypt_and_distribute_document(
         doc.encrypted_sha256_hash = enc_result.encrypted_sha256_hash
         doc.encrypted_size_bytes = len(enc_result.ciphertext)
         doc.encrypted_at = now
-        if expires_at is not None:
-            norm_exp_aware = (
-                expires_at.astimezone(timezone.utc)
-                if expires_at.tzinfo is not None
-                else expires_at.replace(tzinfo=timezone.utc)
+        if expires_at is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Document expiry date and time is required for recipient assignment.",
             )
-            if norm_exp_aware <= now:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Expiry timestamp must be in the future (UTC)",
-                )
-            norm_exp = norm_exp_aware.replace(tzinfo=None)
-            doc.expires_at = norm_exp
-            if doc.original_expires_at is None:
-                doc.original_expires_at = norm_exp
+        norm_exp_aware = (
+            expires_at.astimezone(timezone.utc)
+            if expires_at.tzinfo is not None
+            else expires_at.replace(tzinfo=timezone.utc)
+        )
+        if norm_exp_aware <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Expiry timestamp must be in the future (UTC).",
+            )
+        norm_exp = norm_exp_aware.replace(tzinfo=None)
+        doc.expires_at = norm_exp
+        if doc.original_expires_at is None:
+            doc.original_expires_at = norm_exp
         doc.last_verified_at = now
         doc.last_verification_status = "VERIFIED"
         if doc.assigned_recipient_id is None:
@@ -934,24 +957,12 @@ def encrypt_and_distribute_document(
 
         for rec, active_key in recipient_targets:
             watermark_id = secrets.token_hex(16)
-            token = build_watermark_token(
-                watermark_id=watermark_id,
-                document_id=doc.id,
-                document_code=doc.document_code,
-                recipient_id=rec.id,
-                manifest_id=manifest.id,
-                timestamp_iso=now.isoformat().replace("+00:00", "Z"),
-            )
-            visible_label = (
-                f"REC:{rec.recipient_code or rec.id} | {rec.full_name} | "
-                f"DOC:{doc.document_code} | ORG:{doc.organization_id or 'ORG'} | "
-                f"WM:{watermark_id} | DIST:{manifest.id[:8]}"
-            )
+            opaque_hex, token = generate_opaque_watermark_token()
             wm_res = embed_forensic_watermark(
                 plaintext_bytes,
                 file_extension=doc.file_extension,
                 token=token,
-                visible_label=visible_label,
+                opaque_token=opaque_hex,
             )
 
             if wm_res.supported:
@@ -987,20 +998,24 @@ def encrypt_and_distribute_document(
                         manifest_id=manifest.id,
                         watermark_status="EMBEDDED",
                         algorithm=wm_res.algorithm,
-                        algorithm_version="1.0",
+                        algorithm_version=WATERMARK_VERSION,
                         original_sha256=doc.sha256_hash,
                         derivative_sha256=deriv_sha256,
                         derivative_storage_filename=deriv_filename,
                         derivative_encryption_nonce=deriv_enc.nonce_b64,
                         derivative_document_aad=deriv_enc.document_aad,
                         derivative_encrypted_sha256=deriv_enc.encrypted_sha256_hash,
+                        opaque_token=wm_res.opaque_token or opaque_hex,
+                        perceptual_hash=wm_res.perceptual_hash,
                         watermark_details=json.dumps(
                             {
                                 "recipient_code": rec.recipient_code,
                                 "document_code": doc.document_code,
                                 "manifest_id": manifest.id,
                                 "algorithm": wm_res.algorithm,
+                                "mac_bits": WATERMARK_MAC_BITS,
                                 "embedded_at": now.isoformat().replace("+00:00", "Z"),
+                                "forensic_ref_filename": forensic_ref_filename,
                             }
                         ),
                         verification_status="VERIFIED",
@@ -1298,22 +1313,22 @@ def list_recipient_documents(db: Session, *, recipient: User) -> list[RecipientD
                 file_extension=d.file_extension,
                 mime_type=d.mime_type,
                 file_size_bytes=d.file_size_bytes,
-                sha256_hash=d.sha256_hash,
+                sha256_hash=None,
                 is_encrypted=d.is_encrypted,
-                encryption_algorithm=d.encryption_algorithm,
+                encryption_algorithm=None,
                 encrypted_at=d.encrypted_at,
-                distribution_id=dist.id if dist else None,
+                distribution_id=None,
                 distribution_status=dist.distribution_status if dist else None,
                 distributed_at=dist.distributed_at if dist else None,
-                key_id=dist.key_id if dist else None,
-                key_code=key_obj.key_code if key_obj else None,
-                key_version=dist.key_version if dist else None,
-                expires_at=d.expires_at,
-                original_expires_at=d.original_expires_at,
+                key_id=None,
+                key_code=None,
+                key_version=None,
+                expires_at=ensure_utc(d.expires_at),
+                original_expires_at=ensure_utc(d.original_expires_at),
                 access_revoked=bool(getattr(d, "access_revoked", False)),
-                watermark_id=dist.watermark_id if dist else None,
+                watermark_id=None,
                 encrypted_size_bytes=d.encrypted_size_bytes,
-                encrypted_sha256_hash=d.encrypted_sha256_hash,
+                encrypted_sha256_hash=None,
                 permission_status=perm.status if perm else "NONE",
                 permission_request_id=perm.id if perm else None,
                 permission_requested_at=perm.requested_at if perm else None,
@@ -1510,7 +1525,7 @@ def get_recipient_document_package(
         encryption_nonce=pkg_nonce,
         document_aad=pkg_aad,
         ciphertext_b64=base64.b64encode(ciphertext_bytes).decode("ascii"),
-        expires_at=doc.expires_at,
+        expires_at=ensure_utc(doc.expires_at),
         server_time_utc=server_now,
         authorization_signature=auth_sig,
         envelope=RecipientKeyEnvelopeOut(
@@ -1688,24 +1703,24 @@ def get_recipient_encrypted_viewer(
         mime_type=doc.mime_type,
         original_file_size_bytes=doc.file_size_bytes,
         encrypted_file_size_bytes=len(raw),
-        encrypted_file_format="AES-256-GCM (.enc)",
-        encrypted_sha256=target_enc_sha,
-        encryption_algorithm=doc.encryption_algorithm or "AES-256-GCM",
+        encrypted_file_format="Encrypted Package (.enc)",
+        encrypted_sha256=None,
+        encryption_algorithm=None,
         encryption_timestamp=doc.encrypted_at,
-        encryption_nonce=target_nonce,
-        document_aad=target_aad,
-        gcm_auth_tag_hex=tag_hex,
-        gcm_auth_tag_b64=tag_b64,
+        encryption_nonce=None,
+        document_aad=None,
+        gcm_auth_tag_hex=None,
+        gcm_auth_tag_b64=None,
         integrity_verified=integrity_verified,
         is_decrypted=False,
-        distribution_id=dist_row.id if dist_row else None,
-        key_id=envelope.key_id,
-        key_code=env_key.key_code if env_key else None,
-        key_version=envelope.key_version,
-        recipient_key_fingerprint=envelope.recipient_key_fingerprint,
-        key_wrap_algorithm=envelope.key_wrap_algorithm,
-        envelope_aad=envelope.envelope_aad,
-        wrap_nonce=envelope.wrap_nonce,
+        distribution_id=None,
+        key_id=None,
+        key_code=None,
+        key_version=None,
+        recipient_key_fingerprint=None,
+        key_wrap_algorithm=None,
+        envelope_aad=None,
+        wrap_nonce=None,
         ciphertext_preview_b64=preview_b64,
         ciphertext_preview_hex=preview_hex,
     )

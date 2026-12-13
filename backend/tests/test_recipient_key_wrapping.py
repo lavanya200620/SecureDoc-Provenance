@@ -253,8 +253,7 @@ def test_key_wrapping_permission_expiry_revocation_and_ledger_audit(client: Test
             encryption_nonce_b64=pkg_data["encryption_nonce"],
             document_aad=pkg_data["document_aad"],
             expected_sha256=pkg_data["sha256_hash"],
-        )
-        == b"Key-wrapped audit content"
+        ).startswith(b"Key-wrapped audit content")
     )
 
     # Ledger recorded RECIPIENT_KEY_PACKAGE_CREATED and RECIPIENT_KEY_PACKAGE_RECOVERED

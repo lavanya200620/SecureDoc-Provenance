@@ -15,7 +15,7 @@ import { getOrCreateDeviceIdentifier } from "../../services/authStorage";
 import { buildRecipientFolderName, downloadService } from "../../services/downloadService";
 import { ProtectedDocumentViewer } from "../../components/ProtectedDocumentViewer";
 import { OfflineSyncSection } from "../../components/OfflineSyncSection";
-import { formatIst } from "../../utils/timeIst";
+import { formatIst, formatIstShort, formatRemainingValidity, parseUtcDate } from "../../utils/timeIst";
 import {
   clearScopedPreviews,
   getScopedPreview,
@@ -72,6 +72,41 @@ interface DecryptionFeedback {
   plaintextBytes?: Uint8Array;
   watermarkId?: string | null;
   expiresAt?: string | null;
+}
+
+function releasePreviewResources(preview: DecryptionFeedback | null | undefined): void {
+  if (!preview) return;
+  if (preview.plaintextBytes) {
+    preview.plaintextBytes.fill(0);
+  }
+  if (preview.downloadUrl) {
+    try {
+      URL.revokeObjectURL(preview.downloadUrl);
+    } catch {
+      // Ignore revoke errors
+    }
+  }
+}
+
+export async function verifyPlaintextBeforeDownload(
+  plaintextBytes: Uint8Array | undefined,
+  expectedSha256?: string
+): Promise<Uint8Array> {
+  if (!plaintextBytes || plaintextBytes.byteLength === 0) {
+    throw new Error("Decrypted plaintext buffer is empty or no longer available.");
+  }
+  const copy = new Uint8Array(plaintextBytes.byteLength);
+  copy.set(plaintextBytes);
+  if (expectedSha256 && globalThis.crypto?.subtle) {
+    const digestBuf = await globalThis.crypto.subtle.digest("SHA-256", copy.buffer);
+    const actualHex = Array.from(new Uint8Array(digestBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (actualHex !== expectedSha256) {
+      throw new Error("Decrypted plaintext integrity check failed before download.");
+    }
+  }
+  return copy;
 }
 
 function formatBytes(bytes: number): string {
@@ -474,55 +509,6 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
     }
   }
 
-  async function handleDownloadEncryptedReportPdf(
-    documentId: string,
-    documentCode: string,
-    documentTitle?: string
-  ) {
-    setDownloadingDocId(documentId);
-    setError(null);
-    setDownloadFeedback(null);
-    const recFolder = buildRecipientFolderName(recCode, user.full_name);
-    try {
-      const blob = await recipientApi.downloadEncryptedReportPdf(documentId);
-      const saved = await downloadService.saveBlobDownload({
-        ownerKey: recCode,
-        roleFolder: "ProvenanceGuard",
-        recipientFolder: recFolder,
-        categoryFolder: "Reports",
-        documentId,
-        documentCode,
-        documentTitle: `${documentTitle || documentCode} (Encrypted Data Report)`,
-        filename: `${documentCode}-${recCode}-encrypted-report.pdf`,
-        mimeType: "application/pdf",
-        blob,
-      });
-      if (isOnline) {
-        void recipientApi
-          .recordDownloadActivity({
-            document_id: documentId,
-            download_type: "REPORT_PDF",
-            save_status: "SUCCESS",
-            offline_event_id: saved.id,
-            filename: saved.filename,
-            storage_path: saved.relativePath,
-            file_size_bytes: saved.byteSize,
-            device_id: deviceIdentifier,
-          })
-          .catch(() => undefined);
-      }
-      setDownloadFeedback(
-        `Encrypted Data Report PDF saved (${saved.filename}). Location: ${saved.storageLocation}`
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to download encrypted data report PDF."
-      );
-    } finally {
-      setDownloadingDocId(null);
-    }
-  }
-
   async function handleVerifyPackageAuthenticity(doc: RecipientDocumentSummary) {
     setDownloadingDocId(doc.id);
     setError(null);
@@ -682,11 +668,12 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
       }
     }
     if (pkg.expires_at) {
-      const expMs = Date.parse(pkg.expires_at);
+      const expDt = parseUtcDate(pkg.expires_at);
+      const expMs = expDt ? expDt.getTime() : NaN;
       const effectiveNow = Math.max(Date.now(), lastSeenMs);
       if (!Number.isNaN(expMs) && effectiveNow > expMs) {
         throw new Error(
-          `Document access expired on ${new Date(expMs).toLocaleString()} and cannot be decrypted.`
+          `Document access expired on ${formatIstShort(new Date(expMs))} and cannot be decrypted.`
         );
       }
     }
@@ -761,8 +748,10 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
       throw err;
     }
 
-    const copy = new Uint8Array(result.plaintext.byteLength);
-    copy.set(result.plaintext);
+    const plaintextCopy = new Uint8Array(result.plaintext.byteLength);
+    plaintextCopy.set(result.plaintext);
+    const copy = new Uint8Array(plaintextCopy.byteLength);
+    copy.set(plaintextCopy);
     const blob = new Blob([copy.buffer], { type: pkg.mime_type });
     const url = URL.createObjectURL(blob);
 
@@ -846,7 +835,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
         filename: pkg.original_filename,
         mimeType: pkg.mime_type,
         textPreview,
-        plaintextBytes: result.plaintext,
+        plaintextBytes: plaintextCopy,
         watermarkId: matchingDoc?.watermark_id ?? null,
         expiresAt: pkg.expires_at ?? matchingDoc?.expires_at ?? null,
       })
@@ -981,9 +970,10 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
         onDownloadDecrypted={
           feedback.plaintextBytes
             ? async () => {
-                if (!feedback.plaintextBytes || feedback.plaintextBytes.byteLength === 0) {
-                  throw new Error("Decrypted plaintext buffer is no longer in memory.");
-                }
+                const verifiedBytes = await verifyPlaintextBeforeDownload(
+                  feedback.plaintextBytes,
+                  feedback.verifiedSha256
+                );
                 const recFolder = buildRecipientFolderName(recCode, user.full_name);
                 const saved = await downloadService.saveDownloadedFile({
                   ownerKey: recCode,
@@ -995,7 +985,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                   documentTitle: feedback.documentTitle || feedback.filename || "document",
                   filename: feedback.filename || "document.bin",
                   mimeType: feedback.mimeType || "application/octet-stream",
-                  bytes: new Uint8Array(feedback.plaintextBytes),
+                  bytes: verifiedBytes,
                 });
                 if (isOnline) {
                   await recipientApi
@@ -1016,7 +1006,10 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
               }
             : undefined
         }
-        onClose={() => setScopedPreviews((prev) => setScopedPreview(prev, scope, null))}
+        onClose={() => {
+          releasePreviewResources(feedback);
+          setScopedPreviews((prev) => setScopedPreview(prev, scope, null));
+        }}
       />
     );
   }
@@ -1236,6 +1229,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
             <DownloadsManagerSection
               ownerKey={recCode}
               roleFolder="Recipient"
+              allowReports={false}
               title="My Downloads"
               subtitle="Authorized encrypted and decrypted files saved under Download/ProvenanceGuard/Recipient/."
               onOpenEncrypted={async (rec) => {
@@ -1313,9 +1307,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                         <th>Category</th>
                         <th>Assigned At</th>
                         <th>Distribution Status</th>
-                        <th>Expiry &amp; Watermark</th>
-                        <th>Encryption</th>
-                        <th>Key Used</th>
+                        <th>Expiry</th>
                         <th>Actions</th>
                       </tr>
                     </thead>
@@ -1345,7 +1337,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                                 doc.access_revoked ||
                                 doc.permission_status === "REJECTED" ||
                                 doc.permission_status === "REVOKED" ||
-                                (doc.expires_at && new Date(doc.expires_at).getTime() <= Date.now())
+                                (doc.expires_at && (parseUtcDate(doc.expires_at)?.getTime() ?? Infinity) <= Date.now())
                                   ? "tampered"
                                   : doc.permission_status === "APPROVED"
                                     ? "verified"
@@ -1354,7 +1346,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                             >
                               {doc.access_revoked
                                 ? "PERMISSION REVOKED"
-                                : doc.expires_at && new Date(doc.expires_at).getTime() <= Date.now()
+                                : doc.expires_at && (parseUtcDate(doc.expires_at)?.getTime() ?? Infinity) <= Date.now()
                                   ? "EXPIRED"
                                   : doc.permission_status === "APPROVED"
                                     ? "PERMISSION APPROVED"
@@ -1372,32 +1364,22 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                               {doc.access_revoked ? (
                                 <span className="status-tag tampered">REVOKED</span>
                               ) : doc.expires_at ? (
-                                new Date(doc.expires_at).getTime() <= Date.now() ? (
+                                (parseUtcDate(doc.expires_at)?.getTime() ?? Infinity) <= Date.now() ? (
                                   <span className="status-tag tampered">
-                                    Expired {new Date(doc.expires_at).toLocaleDateString()}
+                                    Expired ({formatIstShort(doc.expires_at)})
                                   </span>
                                 ) : (
-                                  <span>
-                                    Expires {new Date(doc.expires_at).toLocaleString()}
-                                  </span>
+                                  <div>
+                                    <div>{formatIstShort(doc.expires_at)}</div>
+                                    <div className="muted small">
+                                      {formatRemainingValidity(doc.expires_at)}
+                                    </div>
+                                  </div>
                                 )
                               ) : (
-                                <span className="muted">No expiry</span>
+                                <span className="muted">Pending Admin Expiry</span>
                               )}
                             </div>
-                            {doc.watermark_id && (
-                              <div className="mono muted" style={{ fontSize: "0.75rem" }}>
-                                WM: {doc.watermark_id}
-                              </div>
-                            )}
-                          </td>
-                          <td>{doc.encryption_algorithm || (doc.is_encrypted ? "AES-256-GCM" : "Pending")}</td>
-                          <td className="mono small">
-                            {doc.key_code
-                              ? `${doc.key_code} (v${doc.key_version ?? 1})`
-                              : doc.key_version
-                                ? `v${doc.key_version}`
-                                : "—"}
                           </td>
                           <td className="actions-cell">
                             <button
@@ -1420,23 +1402,9 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                                 ? "Downloading..."
                                 : "Download Encrypted Document"}
                             </button>
-                            <button
-                              type="button"
-                              className="btn small secondary"
-                              onClick={() =>
-                                void handleDownloadEncryptedReportPdf(
-                                  doc.id,
-                                  doc.document_code,
-                                  doc.title
-                                )
-                              }
-                              disabled={downloadingDocId === doc.id}
-                            >
-                              Download Encrypted Data Report (.pdf)
-                            </button>
                             {doc.permission_status === "APPROVED" &&
                             !doc.access_revoked &&
-                            !(doc.expires_at && new Date(doc.expires_at).getTime() <= Date.now()) ? (
+                            !(doc.expires_at && (parseUtcDate(doc.expires_at)?.getTime() ?? Infinity) <= Date.now()) ? (
                               <button
                                 type="button"
                                 className="btn small primary"
@@ -1455,7 +1423,8 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                                 disabled={
                                   busyDocId === doc.id ||
                                   doc.permission_status === "PENDING" ||
-                                  Boolean(doc.access_revoked)
+                                  Boolean(doc.access_revoked) ||
+                                  Boolean(doc.expires_at && (parseUtcDate(doc.expires_at)?.getTime() ?? Infinity) <= Date.now())
                                 }
                               >
                                 {doc.permission_status === "PENDING"
@@ -1548,43 +1517,11 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                         </div>
                       </div>
                       <div>
-                        <span className="label">Encryption Algorithm &amp; Timestamp</span>
+                        <span className="label">Encrypted Timestamp</span>
                         <div>
-                          {encryptedViewer.encryption_algorithm} ·{" "}
                           {encryptedViewer.encryption_timestamp
                             ? new Date(encryptedViewer.encryption_timestamp).toLocaleString()
                             : "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="label">Encrypted File SHA-256</span>
-                        <div className="mono hash-break">
-                          {encryptedViewer.encrypted_sha256 || "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="label">Encryption Nonce &amp; GCM Auth Tag</span>
-                        <div className="mono hash-break">
-                          Nonce: {encryptedViewer.encryption_nonce || "—"}
-                          <br />
-                          Tag (Hex): {encryptedViewer.gcm_auth_tag_hex || "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="label">Recipient Key ID &amp; Exact Version</span>
-                        <div className="mono">
-                          {encryptedViewer.key_code || encryptedViewer.key_id || "—"} (v
-                          {encryptedViewer.key_version})
-                        </div>
-                        <div className="mono small hash-break">
-                          FP: {encryptedViewer.recipient_key_fingerprint}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="label">Key Envelope (Public Metadata Only)</span>
-                        <div className="small">Algorithm: {encryptedViewer.key_wrap_algorithm}</div>
-                        <div className="mono small hash-break">
-                          AAD: {encryptedViewer.envelope_aad}
                         </div>
                       </div>
                     </div>
@@ -1650,20 +1587,6 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                       <button
                         type="button"
                         className="btn secondary"
-                        onClick={() =>
-                          void handleDownloadEncryptedReportPdf(
-                            encryptedViewer.document_id,
-                            encryptedViewer.document_code,
-                            encryptedViewer.title
-                          )
-                        }
-                        disabled={downloadingDocId === encryptedViewer.document_id}
-                      >
-                        Download Encrypted Data Report (.pdf)
-                      </button>
-                      <button
-                        type="button"
-                        className="btn secondary"
                         onClick={() => void handleOpenEncryptedViewer(encryptedViewer.document_id)}
                       >
                         Re-verify Integrity
@@ -1719,8 +1642,8 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                   <div>
                     <h3>Secure Package Download &amp; Integrity Verification</h3>
                     <p className="muted">
-                      Download encrypted packages, verify ciphertext SHA-256 and envelope
-                      authenticity, and decrypt locally using the exact historical key.
+                      Download encrypted packages for offline access and decrypt after Admin
+                      approval.
                     </p>
                   </div>
                 </div>
@@ -1732,7 +1655,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                       <thead>
                         <tr>
                           <th>Document ID</th>
-                          <th>Package &amp; Key</th>
+                          <th>Package</th>
                           <th>Download / Verification Status</th>
                           <th>Actions</th>
                         </tr>
@@ -1747,12 +1670,7 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                               </td>
                               <td>
                                 <div>{doc.title}</div>
-                                <div className="muted small">
-                                  {doc.original_filename} ·{" "}
-                                  {doc.key_code
-                                    ? `${doc.key_code} v${doc.key_version ?? 1}`
-                                    : `v${doc.key_version ?? 1}`}
-                                </div>
+                                <div className="muted small">{doc.original_filename}</div>
                               </td>
                               <td>
                                 <span
@@ -1843,20 +1761,6 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                           <td>{formatBytes(rec.cachedByteSize)}</td>
                           <td>{new Date(rec.cachedAt).toLocaleString()}</td>
                           <td className="actions-cell">
-                            <button
-                              type="button"
-                              className="btn small secondary"
-                              onClick={() =>
-                                void handleDownloadEncryptedReportPdf(
-                                  rec.documentId,
-                                  rec.documentCode,
-                                  rec.title
-                                )
-                              }
-                              disabled={downloadingDocId === rec.documentId}
-                            >
-                              Download Encrypted Data Report (.pdf)
-                            </button>
                             <button
                               type="button"
                               className="btn small primary"
@@ -2122,8 +2026,6 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                     <th>Document ID</th>
                     <th>Title</th>
                     <th>Category</th>
-                    <th>Encryption Algorithm</th>
-                    <th>Document SHA-256</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -2133,8 +2035,6 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                       <td className="mono">{doc.document_code}</td>
                       <td>{doc.title}</td>
                       <td>{doc.category || doc.document_type}</td>
-                      <td>{doc.encryption_algorithm || "AES-256-GCM"}</td>
-                      <td className="mono small">{doc.sha256_hash.slice(0, 18)}...</td>
                       <td>
                         <button
                           type="button"
@@ -2510,10 +2410,9 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                     <thead>
                       <tr>
                         <th>Document</th>
-                        <th>Recipient &amp; Distribution</th>
-                        <th>Key Used</th>
-                        <th>Result &amp; Failure Category</th>
-                        <th>Integrity / Auth</th>
+                        <th>Recipient</th>
+                        <th>Result</th>
+                        <th>Verification</th>
                         <th>Timestamp</th>
                       </tr>
                     </thead>
@@ -2526,16 +2425,6 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                           </td>
                           <td className="mono small">
                             <div>{item.recipient_id || recCode}</div>
-                            {item.distribution_id && (
-                              <div className="muted">Dist: {item.distribution_id.slice(0, 8)}</div>
-                            )}
-                          </td>
-                          <td className="mono small">
-                            {item.key_code
-                              ? `${item.key_code} (v${item.key_version ?? 1})`
-                              : item.key_version
-                                ? `v${item.key_version}`
-                                : "—"}
                           </td>
                           <td>
                             <span
@@ -2544,21 +2433,12 @@ export function RecipientDashboardPage({ user, onUserUpdated, onSignOut }: Props
                             >
                               {item.decryption_result}
                             </span>
-                            {item.event_type && (
-                              <div className="mono small muted">{item.event_type}</div>
-                            )}
                             {item.failure_category && (
                               <div className="small text-danger">{item.failure_category}</div>
                             )}
                           </td>
                           <td className="small">
-                            <div>
-                              Ciphertext:{" "}
-                              {item.ciphertext_integrity_verified ? "VERIFIED" : "FAILED / N/A"}
-                            </div>
-                            <div>
-                              Auth Tag: {item.authentication_verified ? "VERIFIED" : "FAILED / N/A"}
-                            </div>
+                            {item.verification_status || "VERIFIED"}
                           </td>
                           <td>{new Date(item.event_timestamp).toLocaleString()}</td>
                         </tr>

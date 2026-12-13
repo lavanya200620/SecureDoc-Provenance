@@ -115,7 +115,7 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
     enc_detail = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [r1_id, r2_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id, r2_id]},
     ).json()
 
     assert enc_detail["document"]["sha256_hash"] == orig_pdf_sha
@@ -166,7 +166,7 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
     )
     assert inv.status_code == 201, inv.text
     inv_body = inv.json()
-    assert inv_body["outcome"] == "MATCH_FOUND"
+    assert inv_body["outcome"] == "VERIFIED_RECIPIENT_MATCH"
     assert inv_body["matched_recipient_code"] == "RCP-WM-02"
     assert inv_body["matched_document_id"] == doc_id
     assert inv_body["matched_manifest_id"] == enc_detail["distribution_manifest"]["id"]
@@ -177,7 +177,7 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
         headers=admin_headers,
     )
     assert rep.status_code == 200
-    assert rep.json()["investigation"]["outcome"] == "MATCH_FOUND"
+    assert rep.json()["investigation"]["outcome"] == "VERIFIED_RECIPIENT_MATCH"
     assert len(rep.json()["limitations"]) >= 1
 
     # PNG & JPEG watermarking + investigation also work (each distinct document gets a fresh key)
@@ -219,7 +219,7 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
         enc_img_resp = client.post(
             f"/api/v1/admin/documents/{up_img['id']}/encrypt",
             headers=admin_headers,
-            json={"recipient_ids": [r1_id]},
+            json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id]},
         )
         assert enc_img_resp.status_code == 200, enc_img_resp.text
         _req_img = client.post(
@@ -253,7 +253,7 @@ def test_unique_watermarks_extraction_matching_and_ledger(client: TestClient) ->
             headers=admin_headers,
             files={"file": (fname, dec_img, "application/octet-stream")},
         ).json()
-        assert inv_img["outcome"] == "MATCH_FOUND"
+        assert inv_img["outcome"] == "VERIFIED_RECIPIENT_MATCH"
         assert inv_img["matched_recipient_code"] == "RCP-WM-01"
 
     # Ledger remains valid and contains WATERMARK_GENERATED & LEAK_* events
@@ -273,24 +273,30 @@ def test_investigation_edge_cases_altered_unsupported_and_corrupted(client: Test
         client, admin_headers, "RCP-WM-03", "Recipient Gamma"
     )
 
-    # Unsupported format (.txt): watermarking recorded as UNAVAILABLE, investigation -> UNSUPPORTED_FORMAT
-    up_txt = client.post(
+    # Unsupported format (.zip): watermarking recorded as UNAVAILABLE, investigation -> UNSUPPORTED_FORMAT
+    import io, zipfile
+
+    z_buf = io.BytesIO()
+    with zipfile.ZipFile(z_buf, "w") as zf:
+        zf.writestr("readme.txt", "raw archive")
+    raw_zip = z_buf.getvalue()
+    up_unsup = client.post(
         "/api/v1/admin/documents",
         headers=admin_headers,
-        files={"file": ("notes.txt", b"Plaintext maritime notes\n", "text/plain")},
-        data={"title": "Notes"},
+        files={"file": ("archive.zip", raw_zip, "application/zip")},
+        data={"title": "Archive"},
     ).json()
-    enc_txt = client.post(
-        f"/api/v1/admin/documents/{up_txt['id']}/encrypt",
+    enc_unsup = client.post(
+        f"/api/v1/admin/documents/{up_unsup['id']}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [r1_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id]},
     ).json()
-    assert enc_txt["watermarks"][0]["watermark_status"] == "UNAVAILABLE"
+    assert enc_unsup["watermarks"][0]["watermark_status"] == "UNAVAILABLE"
 
     inv_unsup = client.post(
         "/api/v1/admin/investigations",
         headers=admin_headers,
-        files={"file": ("notes.txt", b"Plaintext maritime notes\n", "text/plain")},
+        files={"file": ("archive.zip", raw_zip, "application/zip")},
     ).json()
     assert inv_unsup["outcome"] == "UNSUPPORTED_FORMAT"
 
@@ -302,14 +308,14 @@ def test_investigation_edge_cases_altered_unsupported_and_corrupted(client: Test
     ).json()
     assert inv_clean["outcome"] == "WATERMARK_NOT_DETECTED"
 
-    # Forged/altered watermark token -> NO_MATCH_FOUND
+    # Forged/altered watermark token -> INVALID_WATERMARK
     forged_pdf = b"%PDF-1.7\n%MPG-FORENSIC-WM:MPGWM1.eyJ3aWQiOiJmYWtlIn0." + b"0" * 32 + b"\n"
     inv_forged = client.post(
         "/api/v1/admin/investigations",
         headers=admin_headers,
         files={"file": ("forged.pdf", forged_pdf, "application/pdf")},
     ).json()
-    assert inv_forged["outcome"] == "NO_MATCH_FOUND"
+    assert inv_forged["outcome"] == "INVALID_WATERMARK"
 
     # Corrupted PDF -> ANALYSIS_FAILED
     inv_corrupt = client.post(

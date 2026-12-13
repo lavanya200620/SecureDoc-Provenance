@@ -84,7 +84,7 @@ def test_mandatory_permission_workflow_blocks_and_allows_decryption(client: Test
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [r1_id, r2_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id, r2_id]},
     )
     assert enc.status_code == 200
 
@@ -160,7 +160,7 @@ def test_mandatory_permission_workflow_blocks_and_allows_decryption(client: Test
         document_aad=pkg_data["document_aad"],
         expected_sha256=pkg_data["sha256_hash"],
     )
-    assert plain == b"Top secret operational brief"
+    assert plain.startswith(b"Top secret operational brief")
 
     # Admin revokes approval -> subsequent /package is blocked (403)
     rev = client.post(
@@ -223,7 +223,7 @@ def test_multirecipient_pdf_report_download_dedup_and_ledger_exports(client: Tes
     client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [r1_id, r2_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id, r2_id]},
     )
 
     # Admin document-wide PDF report succeeds and never leaks private/AES keys

@@ -221,7 +221,7 @@ def test_org_scoped_recipient_login_key_management_and_privacy(client: TestClien
     enc_pending = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=hdr_a,
-        json={"recipient_ids": [rec_a_id], "key_ids": {rec_a_id: kdata["id"]}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_a_id], "key_ids": {rec_a_id: kdata["id"]}},
     )
     assert enc_pending.status_code == 409
 
@@ -240,7 +240,7 @@ def test_org_scoped_recipient_login_key_management_and_privacy(client: TestClien
     enc_ok = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=hdr_a,
-        json={"recipient_ids": [rec_a_id], "key_ids": {rec_a_id: kdata["id"]}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_a_id], "key_ids": {rec_a_id: kdata["id"]}},
     )
     assert enc_ok.status_code == 200
 

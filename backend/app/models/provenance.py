@@ -111,6 +111,8 @@ class DocumentWatermark(Base):
     derivative_encryption_nonce: Mapped[str | None] = mapped_column(String(64), nullable=True)
     derivative_document_aad: Mapped[str | None] = mapped_column(Text, nullable=True)
     derivative_encrypted_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    opaque_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    perceptual_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     watermark_details: Mapped[str | None] = mapped_column(Text, nullable=True)
     verification_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="VERIFIED"

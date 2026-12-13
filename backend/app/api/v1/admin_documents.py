@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import require_admin, require_admin_or_super_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.document import (
@@ -186,7 +186,7 @@ def admin_download_encrypted_report_pdf(
     document_id: str,
     recipient_id: str | None = Query(default=None),
     include_full_ciphertext: bool = Query(default=False),
-    admin_user: User = Depends(require_admin),
+    admin_user: User = Depends(require_admin_or_super_admin),
     db: Session = Depends(get_db),
 ) -> Response:
     """Download the readable ProvenanceGuard Encrypted Data Report (.pdf) for an authorized Admin."""

@@ -77,7 +77,7 @@ def test_officer_manifest_signature_and_tamper_detection(
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     )
     assert enc.status_code == 200
     assert enc.json()["distribution_manifest"] is not None
@@ -179,10 +179,21 @@ def test_receipt_signatures_pop_binding_replay_and_revocation(client: TestClient
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     ).json()
-    doc_sha = enc["document"]["sha256_hash"]
-    enc_sha = enc["document"]["encrypted_sha256_hash"]
+    _req = client.post(
+        f"/api/v1/recipient/documents/{doc_id}/access-request",
+        headers=rec_headers,
+        json={"reason": "Receipt test"},
+    ).json()
+    client.post(
+        f"/api/v1/admin/access-requests/{_req['id']}/decision",
+        headers=admin_headers,
+        json={"decision": "APPROVED"},
+    )
+    pkg = client.get(f"/api/v1/recipient/documents/{doc_id}/package", headers=rec_headers).json()
+    doc_sha = pkg["sha256_hash"]
+    enc_sha = pkg["encrypted_sha256_hash"]
 
     # 3. Valid signed receipt (seq=1)
     ev1 = str(uuid.uuid4())
@@ -464,7 +475,7 @@ def test_admin_signing_key_unwrap_and_safe_rotation_on_secret_mismatch(
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     )
     assert enc.status_code == 200, enc.text
     assert enc.json()["distribution_manifest"] is not None

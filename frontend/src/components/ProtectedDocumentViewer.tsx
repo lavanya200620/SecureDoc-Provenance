@@ -65,19 +65,8 @@ export function ProtectedDocumentViewer({ payload, onDownloadDecrypted, onClose 
       window.removeEventListener("keydown", onKeyDown);
       if (removeListener) removeListener();
       void screenSecurity.disable();
-      // Zero out temporary plaintext buffer on close/unmount
-      if (payload.plaintextBytes) {
-        payload.plaintextBytes.fill(0);
-      }
-      if (payload.downloadUrl) {
-        try {
-          URL.revokeObjectURL(payload.downloadUrl);
-        } catch {
-          // Ignore
-        }
-      }
     };
-  }, [payload]);
+  }, []);
 
   const mime = (payload.mimeType || "").toLowerCase();
   const isPdf = mime === "application/pdf" || (payload.filename || "").toLowerCase().endsWith(".pdf");

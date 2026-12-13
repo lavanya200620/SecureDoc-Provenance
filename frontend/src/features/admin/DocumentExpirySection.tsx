@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { adminApi, ApiError } from "../../services/api";
+import { formatIstShort, istInputToUtcIso, utcIsoToIstInput } from "../../utils/timeIst";
 import type {
   DocumentExpiryExtensionItem,
   DocumentExpiryOverviewItem,
@@ -53,19 +54,10 @@ export function DocumentExpirySection() {
     setError(null);
     setNotice(null);
     if (doc.expires_at) {
-      const dt = new Date(doc.expires_at);
-      if (!Number.isNaN(dt.getTime())) {
-        const localIso = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000)
-          .toISOString()
-          .slice(0, 16);
-        setNewExpiryLocal(localIso);
-      }
+      setNewExpiryLocal(utcIsoToIstInput(doc.expires_at));
     } else {
       const nextWeek = new Date(Date.now() + 7 * 86400 * 1000);
-      const localIso = new Date(nextWeek.getTime() - nextWeek.getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16);
-      setNewExpiryLocal(localIso);
+      setNewExpiryLocal(utcIsoToIstInput(nextWeek));
     }
     try {
       const hist = await adminApi.getDocumentExpiryHistory(doc.document_id);
@@ -81,8 +73,13 @@ export function DocumentExpirySection() {
     setSaving(true);
     setError(null);
     setNotice(null);
+    const isoUtc = istInputToUtcIso(newExpiryLocal);
+    if (!revokeAccess && (!isoUtc || Date.parse(isoUtc) <= Date.now())) {
+      setError("Expiry date and time (IST) must be valid and in the future.");
+      setSaving(false);
+      return;
+    }
     try {
-      const isoUtc = newExpiryLocal ? new Date(newExpiryLocal).toISOString() : null;
       const res = await adminApi.updateDocumentExpiry(selectedDoc.document_id, {
         new_expires_at: isoUtc,
         reason: reason.trim() || "Admin expiry extension",
@@ -105,10 +102,11 @@ export function DocumentExpirySection() {
     <section className="card span-full stack">
       <div className="section-head">
         <div>
-          <h3>Document Expiry Management</h3>
+          <h3>Document Expiry Management (IST)</h3>
           <p className="muted">
-            Configure and extend UTC document access deadlines with a cryptographically signed
-            audit history. Expired documents are blocked on both backend and offline devices.
+            Assign, edit, and extend document access deadlines in Indian Standard Time (IST /
+            Asia/Kolkata) with a cryptographically signed audit history. Expired documents are
+            blocked on both backend and offline devices.
           </p>
         </div>
         <button type="button" className="btn secondary" onClick={() => void loadOverview()}>
@@ -130,8 +128,8 @@ export function DocumentExpirySection() {
               <tr>
                 <th>Document</th>
                 <th>Status</th>
-                <th>Original Expiry (UTC)</th>
-                <th>Current Expiry (UTC)</th>
+                <th>Original Expiry (IST)</th>
+                <th>Current Expiry (IST)</th>
                 <th>Extensions</th>
                 <th>Manage</th>
               </tr>
@@ -158,12 +156,10 @@ export function DocumentExpirySection() {
                     </div>
                   </td>
                   <td className="small">
-                    {item.original_expires_at
-                      ? new Date(item.original_expires_at).toLocaleString()
-                      : "—"}
+                    {item.original_expires_at ? formatIstShort(item.original_expires_at) : "—"}
                   </td>
                   <td className="small">
-                    {item.expires_at ? new Date(item.expires_at).toLocaleString() : "No expiry"}
+                    {item.expires_at ? formatIstShort(item.expires_at) : "Pending Admin Expiry"}
                   </td>
                   <td>{item.extension_count}</td>
                   <td>
@@ -172,7 +168,7 @@ export function DocumentExpirySection() {
                       className="btn small primary"
                       onClick={() => void selectDocument(item)}
                     >
-                      Extend / Manage
+                      {item.expires_at ? "Extend / Manage" : "Assign Expiry"}
                     </button>
                   </td>
                 </tr>
@@ -199,9 +195,11 @@ export function DocumentExpirySection() {
           <form onSubmit={handleUpdateExpiry} className="stack">
             <div className="grid-two">
               <label className="field">
-                <span>New Expiry Date &amp; Time (Converted to UTC)</span>
+                <span>New Expiry Date &amp; Time (IST &mdash; Asia/Kolkata)</span>
                 <input
                   type="datetime-local"
+                  required={!revokeAccess}
+                  min={utcIsoToIstInput(new Date())}
                   value={newExpiryLocal}
                   onChange={(e) => setNewExpiryLocal(e.target.value)}
                 />
@@ -251,16 +249,14 @@ export function DocumentExpirySection() {
                   {history.map((h) => (
                     <tr key={h.id}>
                       <td className="small">
-                        {h.created_at ? new Date(h.created_at).toLocaleString() : "—"}
+                        {h.created_at ? formatIstShort(h.created_at) : "—"}
                       </td>
                       <td className="small">{h.extended_by_name}</td>
                       <td className="small">
-                        {h.previous_expires_at
-                          ? new Date(h.previous_expires_at).toLocaleString()
-                          : "None"}
+                        {h.previous_expires_at ? formatIstShort(h.previous_expires_at) : "None"}
                       </td>
                       <td className="small">
-                        {h.new_expires_at ? new Date(h.new_expires_at).toLocaleString() : "None"}
+                        {h.new_expires_at ? formatIstShort(h.new_expires_at) : "None"}
                       </td>
                       <td className="small">{h.reason || "—"}</td>
                       <td className="mono small">

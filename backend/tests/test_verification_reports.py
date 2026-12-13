@@ -119,7 +119,7 @@ def test_comprehensive_verification_reports_exports_and_tamper_detection(
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     ).json()
 
     # Approve access and submit signed receipt for the watermarked derivative

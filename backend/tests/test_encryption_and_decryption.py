@@ -119,7 +119,7 @@ def test_multi_recipient_encryption_decryption_and_plaintext_removal(
     enc_resp = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [r1_id, r2_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id, r2_id]},
     )
     assert enc_resp.status_code == 200, enc_resp.text
     enc_body = enc_resp.json()
@@ -262,7 +262,7 @@ def test_multi_recipient_encryption_decryption_and_plaintext_removal(
     enc2 = client.post(
         f"/api/v1/admin/documents/{doc2_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [r1_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [r1_id]},
     ).json()
     assert enc2["document"]["encryption_nonce"] != enc_body["document"]["encryption_nonce"]
 

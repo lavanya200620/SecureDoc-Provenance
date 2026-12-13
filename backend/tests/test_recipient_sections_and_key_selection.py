@@ -168,7 +168,7 @@ def test_recipient_sections_and_per_recipient_key_version_selection(client: Test
         res = client.post(
             f"/api/v1/admin/documents/{doc1_id}/encrypt",
             headers=hdr_a,
-            json={"recipient_ids": [rec_a_id], "key_ids": {rec_a_id: bad_key["id"]}},
+            json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_a_id], "key_ids": {rec_a_id: bad_key["id"]}},
         )
         assert res.status_code == 409, f"Expected 409 for {bad_key['key_status']}: {res.text}"
 
@@ -176,7 +176,7 @@ def test_recipient_sections_and_per_recipient_key_version_selection(client: Test
     cross_rec = client.post(
         f"/api/v1/admin/documents/{doc1_id}/encrypt",
         headers=hdr_a,
-        json={"recipient_ids": [rec_a_id], "key_ids": {rec_a_id: key_b_1["id"]}},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_a_id], "key_ids": {rec_a_id: key_b_1["id"]}},
     )
     assert cross_rec.status_code == 403
 
@@ -184,7 +184,7 @@ def test_recipient_sections_and_per_recipient_key_version_selection(client: Test
     cross_org = client.post(
         f"/api/v1/admin/documents/{doc1_id}/encrypt",
         headers=hdr_a,
-        json={
+        json={"expires_at": "2099-12-31T18:00:00Z", 
             "recipient_ids": [rec_other_org_id],
             "key_ids": {rec_other_org_id: key_other_org["id"]},
         },
@@ -195,7 +195,7 @@ def test_recipient_sections_and_per_recipient_key_version_selection(client: Test
     altered = client.post(
         f"/api/v1/admin/documents/{doc1_id}/encrypt",
         headers=hdr_a,
-        json={
+        json={"expires_at": "2099-12-31T18:00:00Z", 
             "recipient_ids": [rec_a_id],
             "key_selections": {
                 rec_a_id: {
@@ -212,7 +212,7 @@ def test_recipient_sections_and_per_recipient_key_version_selection(client: Test
     ok_dist = client.post(
         f"/api/v1/admin/documents/{doc1_id}/encrypt",
         headers=hdr_a,
-        json={
+        json={"expires_at": "2099-12-31T18:00:00Z", 
             "recipient_ids": [rec_a_id, rec_b_id],
             "key_ids": {rec_a_id: key_a_1["id"], rec_b_id: key_b_2["id"]},
             "key_selections": {
@@ -245,8 +245,15 @@ def test_recipient_sections_and_per_recipient_key_version_selection(client: Test
     docs_a = client.get("/api/v1/recipient/documents", headers=hdr_rec_a)
     assert docs_a.status_code == 200
     assert len(docs_a.json()) == 1
-    assert docs_a.json()[0]["key_id"] == key_a_1["id"]
-    assert docs_a.json()[0]["key_version"] == key_a_1["key_version"]
+    assert docs_a.json()[0]["key_id"] is None
+    assert docs_a.json()[0]["key_version"] is None
+    admin_doc = client.get(f"/api/v1/admin/documents/{doc1_id}", headers=hdr_a).json()
+    assert any(
+        d["recipient_id"] == rec_a_id
+        and d["key_id"] == key_a_1["id"]
+        and d["key_version"] == key_a_1["key_version"]
+        for d in admin_doc["distributions"]
+    )
 
     # Package retrieval must NOT create a false successful decryption record
     _req = client.post(

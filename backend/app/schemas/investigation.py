@@ -4,11 +4,15 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 InvestigationOutcome = Literal[
-    "MATCH_FOUND",
-    "NO_MATCH_FOUND",
+    "VERIFIED_RECIPIENT_MATCH",
     "WATERMARK_NOT_DETECTED",
+    "DOCUMENT_NOT_IDENTIFIED",
+    "INVALID_WATERMARK",
+    "AMBIGUOUS_MATCH",
     "UNSUPPORTED_FORMAT",
     "ANALYSIS_FAILED",
+    "MATCH_FOUND",
+    "NO_MATCH_FOUND",
 ]
 
 

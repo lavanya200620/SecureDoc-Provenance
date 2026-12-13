@@ -145,9 +145,9 @@ class RecipientDocumentSummaryOut(BaseModel):
     file_extension: str
     mime_type: str
     file_size_bytes: int
-    sha256_hash: str
+    sha256_hash: str | None = None
     is_encrypted: bool
-    encryption_algorithm: str | None
+    encryption_algorithm: str | None = None
     encrypted_at: datetime | None
     distribution_id: str | None = None
     distribution_status: str | None = None
@@ -265,11 +265,11 @@ class RecipientEncryptedViewerOut(BaseModel):
     original_file_size_bytes: int
     encrypted_file_size_bytes: int | None
     encrypted_file_format: str = "AES-256-GCM (.enc)"
-    encrypted_sha256: str | None
-    encryption_algorithm: str
-    encryption_timestamp: datetime | None
-    encryption_nonce: str | None
-    document_aad: str | None
+    encrypted_sha256: str | None = None
+    encryption_algorithm: str | None = None
+    encryption_timestamp: datetime | None = None
+    encryption_nonce: str | None = None
+    document_aad: str | None = None
     gcm_auth_tag_hex: str | None = None
     gcm_auth_tag_b64: str | None = None
     integrity_verified: bool = False
@@ -277,11 +277,11 @@ class RecipientEncryptedViewerOut(BaseModel):
     distribution_id: str | None = None
     key_id: str | None = None
     key_code: str | None = None
-    key_version: int = 1
-    recipient_key_fingerprint: str
-    key_wrap_algorithm: str
-    envelope_aad: str
-    wrap_nonce: str
+    key_version: int | None = None
+    recipient_key_fingerprint: str | None = None
+    key_wrap_algorithm: str | None = None
+    envelope_aad: str | None = None
+    wrap_nonce: str | None = None
     ciphertext_preview_b64: str | None = None
     ciphertext_preview_hex: str | None = None
 

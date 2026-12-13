@@ -127,3 +127,16 @@ def run_additive_migrations(engine: Engine) -> None:
                 conn.execute(
                     text("ALTER TABLE recipient_devices ADD COLUMN device_fingerprint VARCHAR(128)")
                 )
+
+    # Additive opaque_token and perceptual_hash columns on document_watermarks
+    if inspector.has_table("document_watermarks"):
+        wm_cols = {col["name"] for col in inspector.get_columns("document_watermarks")}
+        with engine.begin() as conn:
+            if "opaque_token" not in wm_cols:
+                conn.execute(
+                    text("ALTER TABLE document_watermarks ADD COLUMN opaque_token VARCHAR(64)")
+                )
+            if "perceptual_hash" not in wm_cols:
+                conn.execute(
+                    text("ALTER TABLE document_watermarks ADD COLUMN perceptual_hash VARCHAR(64)")
+                )

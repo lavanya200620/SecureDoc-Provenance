@@ -66,7 +66,7 @@ def test_device_fingerprint_anomaly_detection_and_witness_adapter(
     client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec["id"]]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec["id"]]},
     )
 
     # 1. Unauthorized /package attempt triggers PERMISSION_DENIED_ATTEMPT anomaly

@@ -147,7 +147,7 @@ def test_full_end_to_end_lifecycle_officer_recipient_investigation_reporting(
     enc = client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     ).json()
     assert enc["document"]["is_encrypted"] is True
     assert client.post(f"/api/v1/admin/documents/{doc_id}/verify-manifest", headers=admin_headers).json()["signature_valid"] is True
@@ -224,7 +224,7 @@ def test_full_end_to_end_lifecycle_officer_recipient_investigation_reporting(
         headers=admin_headers,
         files={"file": ("leaked_e2e.pdf", decrypted, "application/pdf")},
     ).json()
-    assert inv["outcome"] == "MATCH_FOUND"
+    assert inv["outcome"] == "VERIFIED_RECIPIENT_MATCH"
     assert inv["matched_recipient_code"] == "RCP-E2E-01"
 
     # 7. Officer verifies ledger & generates verification report (WARNING due to leak match)

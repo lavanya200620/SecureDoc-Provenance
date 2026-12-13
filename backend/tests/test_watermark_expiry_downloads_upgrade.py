@@ -145,7 +145,7 @@ def test_diagonal_watermark_and_photographic_leak_report_pdf(client: TestClient)
     )
     assert inv_resp.status_code == 201
     inv = inv_resp.json()
-    assert inv["outcome"] == "MATCH_FOUND"
+    assert inv["outcome"] == "VERIFIED_RECIPIENT_MATCH"
     assert inv["matched_recipient_id"] == r1_id
     assert inv["evidence"]["match_tier"] == "VERIFIED_MATCH"
     assert inv["evidence"]["matching_confidence"] == 1.0
@@ -202,11 +202,11 @@ def test_expiry_lifecycle_extension_and_download_activity_tracking(
     )
     assert ok_enc.status_code == 200
 
-    # Recipient summary includes expiry + watermark_id
+    # Recipient summary includes expiry and hides internal watermark_id
     rec_docs = client.get("/api/v1/recipient/documents", headers=r1_headers).json()
     target = next(d for d in rec_docs if d["id"] == doc_id)
     assert target["expires_at"] is not None
-    assert target["watermark_id"] is not None
+    assert target["watermark_id"] is None
 
     # Extend expiry and verify signed history
     extended_exp = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()

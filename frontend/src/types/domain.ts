@@ -624,10 +624,14 @@ export interface WatermarkSummary {
 }
 
 export type InvestigationOutcome =
+  | "VERIFIED_RECIPIENT_MATCH"
+  | "WATERMARK_NOT_DETECTED"
+  | "DOCUMENT_NOT_IDENTIFIED"
+  | "INVALID_WATERMARK"
+  | "AMBIGUOUS_MATCH"
   | "MATCH_FOUND"
   | "POSSIBLE_MATCH"
   | "NO_MATCH_FOUND"
-  | "WATERMARK_NOT_DETECTED"
   | "UNSUPPORTED_FORMAT"
   | "ANALYSIS_FAILED";
 
@@ -774,9 +778,9 @@ export interface RecipientDocumentSummary {
   file_extension: string;
   mime_type: string;
   file_size_bytes: number;
-  sha256_hash: string;
+  sha256_hash?: string | null;
   is_encrypted: boolean;
-  encryption_algorithm: string | null;
+  encryption_algorithm?: string | null;
   encrypted_at: string | null;
   distribution_id?: string | null;
   distribution_status?: string | null;
@@ -927,23 +931,23 @@ export interface RecipientEncryptedViewer {
   original_file_size_bytes: number;
   encrypted_file_size_bytes: number | null;
   encrypted_file_format: string;
-  encrypted_sha256: string | null;
-  encryption_algorithm: string;
-  encryption_timestamp: string | null;
-  encryption_nonce: string | null;
-  document_aad: string | null;
-  gcm_auth_tag_hex: string | null;
-  gcm_auth_tag_b64: string | null;
+  encrypted_sha256?: string | null;
+  encryption_algorithm?: string | null;
+  encryption_timestamp?: string | null;
+  encryption_nonce?: string | null;
+  document_aad?: string | null;
+  gcm_auth_tag_hex?: string | null;
+  gcm_auth_tag_b64?: string | null;
   integrity_verified: boolean;
   is_decrypted: boolean;
-  distribution_id: string | null;
-  key_id: string | null;
-  key_code: string | null;
-  key_version: number;
-  recipient_key_fingerprint: string;
-  key_wrap_algorithm: string;
-  envelope_aad: string;
-  wrap_nonce: string;
+  distribution_id?: string | null;
+  key_id?: string | null;
+  key_code?: string | null;
+  key_version?: number | null;
+  recipient_key_fingerprint?: string | null;
+  key_wrap_algorithm?: string | null;
+  envelope_aad?: string | null;
+  wrap_nonce?: string | null;
   ciphertext_preview_b64: string | null;
   ciphertext_preview_hex: string | null;
 }

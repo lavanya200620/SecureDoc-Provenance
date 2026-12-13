@@ -274,19 +274,11 @@ def recipient_download_encrypted_report_pdf(
     recipient: User = Depends(require_recipient),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Download the readable ProvenanceGuard Encrypted Data Report (.pdf) for an authorized Recipient."""
-    from app.services.encrypted_report_pdf_service import generate_recipient_encrypted_report_pdf
-
-    filename, pdf_bytes = generate_recipient_encrypted_report_pdf(
-        db,
-        recipient=recipient,
-        document_id=document_id,
-        include_full_ciphertext=include_full_ciphertext,
-    )
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    """Block Recipient access to internal Encrypted Data Report (.pdf) downloads."""
+    _ = (document_id, include_full_ciphertext, recipient, db)
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Encrypted data PDF reports are restricted to Organization Admins and Super Admins.",
     )
 
 
@@ -480,17 +472,14 @@ def recipient_get_own_activity(
                 "document_code": r.document.document_code if r.document else "",
                 "document_title": r.document.title if r.document else "",
                 "recipient_id": recipient.recipient_code or recipient.id,
-                "distribution_id": dist.id if dist else None,
-                "key_id": dist.key_id if dist else None,
-                "key_code": key_obj.key_code if key_obj else None,
-                "key_version": dist.key_version if dist else None,
+                "distribution_id": None,
+                "key_id": None,
+                "key_code": None,
+                "key_version": None,
                 "device_name": r.device.device_name if r.device else "",
                 "device_sequence_no": r.device_sequence_no,
                 "decryption_result": "SUCCESS" if r.decryption_result == "SUCCESS" else "FAILED",
                 "failure_category": None if r.decryption_result == "SUCCESS" else r.decryption_result,
-                "ciphertext_integrity_verified": r.decryption_result == "SUCCESS",
-                "authentication_verified": r.decryption_result == "SUCCESS",
-                "signature_verified": r.signature_verified,
                 "verification_status": r.verification_status,
                 "event_timestamp": r.event_timestamp.isoformat(),
                 "received_at": r.received_at.isoformat(),
@@ -515,17 +504,14 @@ def recipient_get_own_activity(
                 "document_code": str(details.get("document_code") or ""),
                 "document_title": str(details.get("document_title") or ""),
                 "recipient_id": recipient.recipient_code or recipient.id,
-                "distribution_id": details.get("distribution_id"),
-                "key_id": details.get("key_id"),
-                "key_code": details.get("key_code"),
-                "key_version": details.get("key_version"),
+                "distribution_id": None,
+                "key_id": None,
+                "key_code": None,
+                "key_version": None,
                 "device_name": "Client Device",
                 "device_sequence_no": 0,
                 "decryption_result": str(details.get("result") or ("SUCCESS" if log.action == "DOCUMENT_DECRYPTION_SUCCESS" else "FAILED")),
                 "failure_category": details.get("failure_category"),
-                "ciphertext_integrity_verified": bool(details.get("ciphertext_integrity_verified")),
-                "authentication_verified": bool(details.get("authentication_verified")),
-                "signature_verified": log.action == "DOCUMENT_DECRYPTION_SUCCESS",
                 "verification_status": "VERIFIED" if log.action == "DOCUMENT_DECRYPTION_SUCCESS" else "FAILED",
                 "event_timestamp": log.created_at.isoformat(),
                 "received_at": log.created_at.isoformat(),
@@ -534,9 +520,44 @@ def recipient_get_own_activity(
 
     decryption_history.sort(key=lambda item: item["received_at"], reverse=True)
 
+    _SENSITIVE_DETAIL_TOKENS = (
+        "key",
+        "sha256",
+        "hash",
+        "watermark",
+        "nonce",
+        "tag",
+        "aad",
+        "ledger",
+        "hmac",
+        "dek",
+        "kek",
+        "hkdf",
+        "x25519",
+        "ed25519",
+        "signature",
+        "envelope",
+        "distribution_id",
+        "ciphertext",
+    )
+    sanitized_account_activity: list[ActivityLogOut] = []
+    for entry in logs:
+        out = ActivityLogOut.model_validate(entry)
+        if isinstance(out.details_json, dict):
+            out = out.model_copy(
+                update={
+                    "details_json": {
+                        k: v
+                        for k, v in out.details_json.items()
+                        if not any(tok in k.lower() for tok in _SENSITIVE_DETAIL_TOKENS)
+                    }
+                }
+            )
+        sanitized_account_activity.append(out)
+
     return RecipientActivityResponse(
         decryption_history=decryption_history,
-        account_activity=[ActivityLogOut.model_validate(a) for a in logs],
+        account_activity=sanitized_account_activity,
     )
 
 

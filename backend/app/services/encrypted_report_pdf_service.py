@@ -475,8 +475,9 @@ def generate_admin_encrypted_report_pdf(
     recipient_id: str | None = None,
     include_full_ciphertext: bool = False,
 ) -> tuple[str, bytes]:
+    org_scope = None if admin_user.role == "SUPER_ADMIN" else admin_user.organization_id
     doc = _get_org_document_or_404(
-        db, document_id=document_id, organization_id=admin_user.organization_id
+        db, document_id=document_id, organization_id=org_scope
     )
     if not doc.is_encrypted:
         raise HTTPException(

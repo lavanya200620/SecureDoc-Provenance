@@ -58,7 +58,7 @@ def test_ledger_lifecycle_verification_and_export(client: TestClient) -> None:
     client.post(
         f"/api/v1/admin/documents/{doc_id}/encrypt",
         headers=admin_headers,
-        json={"recipient_ids": [rec_id]},
+        json={"expires_at": "2099-12-31T18:00:00Z", "recipient_ids": [rec_id]},
     )
     client.patch(
         f"/api/v1/admin/recipients/{rec_id}/status",

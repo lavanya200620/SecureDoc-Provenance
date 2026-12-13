@@ -11,7 +11,7 @@ describe("Protected Viewer, Download Separation & Offline Engine", () => {
     expect(protectedViewerSource).toContain("screenSecurity.enable()");
     expect(protectedViewerSource).toContain("screenSecurity.disable()");
     expect(protectedViewerSource).toContain("FLAG_SECURE");
-    expect(protectedViewerSource).toContain("plaintextBytes.fill(0)");
+    expect(recipientDashSource).toContain("plaintextBytes.fill(0)");
     expect(protectedViewerSource).toContain("Download Decrypted Original");
     expect(protectedViewerSource).toContain("Plaintext Sharing Warning");
 
