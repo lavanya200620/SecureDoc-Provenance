@@ -4,6 +4,7 @@ from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.models.document import DocumentKeyEnvelope
+from app.models.provenance import DocumentLineWatermark
 from app.models.user import KeyDocumentAssignment, UserKey
 
 
@@ -128,7 +129,7 @@ def run_additive_migrations(engine: Engine) -> None:
                     text("ALTER TABLE recipient_devices ADD COLUMN device_fingerprint VARCHAR(128)")
                 )
 
-    # Additive opaque_token and perceptual_hash columns on document_watermarks
+    # Additive opaque_token, perceptual_hash, and line_count columns on document_watermarks
     if inspector.has_table("document_watermarks"):
         wm_cols = {col["name"] for col in inspector.get_columns("document_watermarks")}
         with engine.begin() as conn:
@@ -140,3 +141,11 @@ def run_additive_migrations(engine: Engine) -> None:
                 conn.execute(
                     text("ALTER TABLE document_watermarks ADD COLUMN perceptual_hash VARCHAR(64)")
                 )
+            if "line_count" not in wm_cols:
+                conn.execute(
+                    text("ALTER TABLE document_watermarks ADD COLUMN line_count INTEGER")
+                )
+
+    # Create additive document_line_watermarks table if upgrading an existing database
+    if not inspector.has_table("document_line_watermarks"):
+        DocumentLineWatermark.__table__.create(bind=engine, checkfirst=True)

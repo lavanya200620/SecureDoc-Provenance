@@ -131,6 +131,18 @@ export function LeakInvestigationSection() {
   const xforms = Array.isArray(ev.transformations_detected)
     ? (ev.transformations_detected as string[])
     : [];
+  const matchedLines = Array.isArray(ev.matched_line_indices)
+    ? (ev.matched_line_indices as number[])
+    : [];
+  const missingLines = Array.isArray(ev.missing_or_invalid_lines)
+    ? (ev.missing_or_invalid_lines as number[])
+    : [];
+  const authLines = safeArray(ev.authenticated_lines);
+  const tamperReasons = Array.isArray(ev.tampering_reasons)
+    ? (ev.tampering_reasons as string[])
+    : [];
+  const totalRegLines =
+    typeof ev.total_registered_lines === "number" ? ev.total_registered_lines : null;
 
   return (
     <section className="card span-full stack">
@@ -138,9 +150,10 @@ export function LeakInvestigationSection() {
         <div>
           <h3>Photographic Leak Verification &amp; Forensic Investigation</h3>
           <p className="muted">
-            Upload a suspected leaked image, screenshot, mobile-camera photograph, or document
-            (PNG, JPG, JPEG, PDF, DOCX, TXT) to extract invisible recipient-specific forensic
-            watermarks and review recorded recipient attribution history.
+            Upload a suspected leaked image, screenshot (including single-line excerpts),
+            mobile-camera photograph, or document (PNG, JPG, JPEG, PDF, DOCX, TXT, XLSX, PPTX) to
+            extract invisible recipient-specific line-level forensic watermarks and review recorded
+            recipient attribution history.
           </p>
         </div>
         <button type="button" className="btn secondary" onClick={() => void loadHistory()}>
@@ -157,7 +170,7 @@ export function LeakInvestigationSection() {
             <span>Suspected Leaked Photo / Screenshot / Document *</span>
             <input
               type="file"
-              accept=".png,.jpg,.jpeg,.pdf,.docx,.txt,image/png,image/jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+              accept=".png,.jpg,.jpeg,.pdf,.docx,.txt,.xlsx,.pptx,image/png,image/jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain"
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
               required
             />
@@ -236,7 +249,7 @@ export function LeakInvestigationSection() {
               <span className="label">Watermark Status &amp; Version</span>
               <div>
                 {String(ev.token_auth_status || latestResult.outcome)} &bull; v
-                {String(ev.watermark_version || "3.0")}
+                {String(ev.watermark_version || "4.0")}
               </div>
               {latestResult.extracted_watermark_id && (
                 <div className="mono small">Token Ref: {latestResult.extracted_watermark_id}</div>
@@ -246,7 +259,38 @@ export function LeakInvestigationSection() {
               <span className="label">Detected Transformations</span>
               <div className="small">{xforms.length > 0 ? xforms.join(", ") : "None detected"}</div>
             </div>
+            {(matchedLines.length > 0 || missingLines.length > 0 || totalRegLines !== null) && (
+              <div>
+                <span className="label">Line-Level Watermark Verification</span>
+                <div className="small">
+                  Authenticated lines: {authLines.length || matchedLines.length}
+                  {totalRegLines !== null ? ` / ${totalRegLines}` : ""}
+                  {matchedLines.length > 0 ? ` (Lines: ${matchedLines.join(", ")})` : ""}
+                </div>
+                {missingLines.length > 0 && (
+                  <div className="small muted">
+                    Missing or invalid lines: {missingLines.join(", ")}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+
+          {latestResult.outcome === "TAMPERING_DETECTED" && (
+            <div className="alert error" style={{ marginTop: "0.25rem" }}>
+              <strong>Tampering Detected:</strong>{" "}
+              {tamperReasons.length > 0
+                ? tamperReasons.join(", ")
+                : "Conflicting or altered line-level forensic signals detected."}
+            </div>
+          )}
+
+          {latestResult.outcome === "INSUFFICIENT_EVIDENCE" && (
+            <div className="alert" style={{ background: "#FFF8E6", color: "#5C3D00", border: "1px solid #F2D388" }}>
+              <strong>Insufficient Evidence:</strong> Surviving line or pixel evidence was below
+              cryptographic authentication thresholds; refusing unverified attribution.
+            </div>
+          )}
 
           {typeof ev.reason === "string" && !isPositiveAttribution(latestResult.outcome) && (
             <div className="small">{ev.reason}</div>

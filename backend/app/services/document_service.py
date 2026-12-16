@@ -21,6 +21,7 @@ from app.models.document import Document, DocumentDistribution, DocumentKeyEnvel
 from app.models.provenance import (
     DecryptionReceipt,
     DocumentDistributionManifest,
+    DocumentLineWatermark,
     DocumentWatermark,
     LeakInvestigation,
     ProvenanceLedgerBlock,
@@ -990,37 +991,39 @@ def encrypt_and_distribute_document(
                     key_id=active_key.id,
                     key_version=active_key.key_version,
                 )
-                db.add(
-                    DocumentWatermark(
-                        watermark_id=watermark_id,
-                        document_id=doc.id,
-                        recipient_id=rec.id,
-                        manifest_id=manifest.id,
-                        watermark_status="EMBEDDED",
-                        algorithm=wm_res.algorithm,
-                        algorithm_version=WATERMARK_VERSION,
-                        original_sha256=doc.sha256_hash,
-                        derivative_sha256=deriv_sha256,
-                        derivative_storage_filename=deriv_filename,
-                        derivative_encryption_nonce=deriv_enc.nonce_b64,
-                        derivative_document_aad=deriv_enc.document_aad,
-                        derivative_encrypted_sha256=deriv_enc.encrypted_sha256_hash,
-                        opaque_token=wm_res.opaque_token or opaque_hex,
-                        perceptual_hash=wm_res.perceptual_hash,
-                        watermark_details=json.dumps(
-                            {
-                                "recipient_code": rec.recipient_code,
-                                "document_code": doc.document_code,
-                                "manifest_id": manifest.id,
-                                "algorithm": wm_res.algorithm,
-                                "mac_bits": WATERMARK_MAC_BITS,
-                                "embedded_at": now.isoformat().replace("+00:00", "Z"),
-                                "forensic_ref_filename": forensic_ref_filename,
-                            }
-                        ),
-                        verification_status="VERIFIED",
-                    )
+                wm_row = DocumentWatermark(
+                    watermark_id=watermark_id,
+                    document_id=doc.id,
+                    recipient_id=rec.id,
+                    manifest_id=manifest.id,
+                    watermark_status="EMBEDDED",
+                    algorithm=wm_res.algorithm,
+                    algorithm_version=WATERMARK_VERSION,
+                    original_sha256=doc.sha256_hash,
+                    derivative_sha256=deriv_sha256,
+                    derivative_storage_filename=deriv_filename,
+                    derivative_encryption_nonce=deriv_enc.nonce_b64,
+                    derivative_document_aad=deriv_enc.document_aad,
+                    derivative_encrypted_sha256=deriv_enc.encrypted_sha256_hash,
+                    opaque_token=wm_res.opaque_token or opaque_hex,
+                    perceptual_hash=wm_res.perceptual_hash,
+                    line_count=len(wm_res.line_records),
+                    watermark_details=json.dumps(
+                        {
+                            "recipient_code": rec.recipient_code,
+                            "document_code": doc.document_code,
+                            "manifest_id": manifest.id,
+                            "algorithm": wm_res.algorithm,
+                            "mac_bits": WATERMARK_MAC_BITS,
+                            "line_count": len(wm_res.line_records),
+                            "embedded_at": now.isoformat().replace("+00:00", "Z"),
+                            "forensic_ref_filename": forensic_ref_filename,
+                        }
+                    ),
+                    verification_status="VERIFIED",
                 )
+                db.add(wm_row)
+                db.flush()
                 append_ledger_block(
                     db,
                     event_type="WATERMARK_GENERATED",
@@ -1031,11 +1034,13 @@ def encrypt_and_distribute_document(
                         "watermark_id": watermark_id,
                         "recipient_id": rec.id,
                         "algorithm": wm_res.algorithm,
+                        "line_count": len(wm_res.line_records),
                         "original_sha256": doc.sha256_hash,
                         "derivative_sha256": deriv_sha256,
                     },
                 )
             else:
+                wm_row = None
                 wrapped = wrap_dek_for_recipient(
                     dek,
                     recipient_encryption_public_key_b64=active_key.encryption_public_key,
@@ -1163,40 +1168,59 @@ def encrypt_and_distribute_document(
                 },
             )
 
-            db.add(
-                DocumentDistribution(
-                    document_id=doc.id,
-                    organization_id=doc.organization_id or admin_user.organization_id,
-                    recipient_id=rec.id,
-                    key_id=active_key.id,
-                    key_version=active_key.key_version,
-                    key_fingerprint=active_key.key_fingerprint,
-                    watermark_id=watermark_id,
-                    derivative_storage_filename=deriv_filename if wm_res.supported else None,
-                    original_sha256=doc.sha256_hash,
-                    derivative_sha256=deriv_sha256 if wm_res.supported else doc.sha256_hash,
-                    encrypted_storage_filename=(
-                        deriv_filename if wm_res.supported else enc_storage_filename
-                    ),
-                    encrypted_sha256=(
-                        deriv_enc.encrypted_sha256_hash
-                        if wm_res.supported
-                        else enc_result.encrypted_sha256_hash
-                    ),
-                    encryption_algorithm="AES-256-GCM",
-                    encryption_nonce=(
-                        deriv_enc.nonce_b64 if wm_res.supported else enc_result.nonce_b64
-                    ),
-                    document_aad=(
-                        deriv_enc.document_aad if wm_res.supported else enc_result.document_aad
-                    ),
-                    envelope_id=env.id,
-                    distribution_status="DISTRIBUTED",
-                    verification_status="VERIFIED",
-                    distributed_by=admin_user.id,
-                    distributed_at=now,
-                )
+            dist_row = DocumentDistribution(
+                document_id=doc.id,
+                organization_id=doc.organization_id or admin_user.organization_id,
+                recipient_id=rec.id,
+                key_id=active_key.id,
+                key_version=active_key.key_version,
+                key_fingerprint=active_key.key_fingerprint,
+                watermark_id=watermark_id,
+                derivative_storage_filename=deriv_filename if wm_res.supported else None,
+                original_sha256=doc.sha256_hash,
+                derivative_sha256=deriv_sha256 if wm_res.supported else doc.sha256_hash,
+                encrypted_storage_filename=(
+                    deriv_filename if wm_res.supported else enc_storage_filename
+                ),
+                encrypted_sha256=(
+                    deriv_enc.encrypted_sha256_hash
+                    if wm_res.supported
+                    else enc_result.encrypted_sha256_hash
+                ),
+                encryption_algorithm="AES-256-GCM",
+                encryption_nonce=(
+                    deriv_enc.nonce_b64 if wm_res.supported else enc_result.nonce_b64
+                ),
+                document_aad=(
+                    deriv_enc.document_aad if wm_res.supported else enc_result.document_aad
+                ),
+                envelope_id=env.id,
+                distribution_status="DISTRIBUTED",
+                verification_status="VERIFIED",
+                distributed_by=admin_user.id,
+                distributed_at=now,
             )
+            db.add(dist_row)
+            db.flush()
+            if wm_res.supported and wm_row is not None and wm_res.line_records:
+                org_id_val = doc.organization_id or admin_user.organization_id
+                for lspec in wm_res.line_records:
+                    db.add(
+                        DocumentLineWatermark(
+                            watermark_record_id=wm_row.id,
+                            document_id=doc.id,
+                            recipient_id=rec.id,
+                            organization_id=org_id_val,
+                            distribution_id=dist_row.id,
+                            page_number=lspec.page_number,
+                            line_index=lspec.line_index,
+                            line_watermark_id=lspec.line_watermark_id,
+                            line_opaque_token=lspec.line_opaque_token,
+                            line_token_tag=lspec.line_token_tag,
+                            line_content_hash=lspec.line_content_hash,
+                            band_bbox_json=json.dumps(lspec.band_bbox) if lspec.band_bbox else None,
+                        )
+                    )
 
         for failed_rec, _code, reason in failed_targets:
             if failed_rec is not None:

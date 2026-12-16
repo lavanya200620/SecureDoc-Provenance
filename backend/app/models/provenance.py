@@ -113,6 +113,7 @@ class DocumentWatermark(Base):
     derivative_encrypted_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     opaque_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     perceptual_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    line_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     watermark_details: Mapped[str | None] = mapped_column(Text, nullable=True)
     verification_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="VERIFIED"
@@ -125,6 +126,46 @@ class DocumentWatermark(Base):
     document = relationship("Document")
     recipient = relationship("User", foreign_keys=[recipient_id])
     manifest = relationship("DocumentDistributionManifest", foreign_keys=[manifest_id])
+    line_watermarks: Mapped[list["DocumentLineWatermark"]] = relationship(
+        back_populates="watermark_record", cascade="all, delete-orphan"
+    )
+
+
+class DocumentLineWatermark(Base):
+    """Server-side mapping for per-line authenticated PGW4 watermark identifiers."""
+
+    __tablename__ = "document_line_watermarks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    watermark_record_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("document_watermarks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    document_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    recipient_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    organization_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    distribution_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    line_index: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    line_watermark_id: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False, index=True
+    )
+    line_opaque_token: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False, index=True
+    )
+    line_token_tag: Mapped[str] = mapped_column(String(64), nullable=False)
+    line_content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    band_bbox_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
+
+    watermark_record = relationship("DocumentWatermark", back_populates="line_watermarks")
+    document = relationship("Document")
+    recipient = relationship("User", foreign_keys=[recipient_id])
 
 
 class LeakInvestigation(Base):

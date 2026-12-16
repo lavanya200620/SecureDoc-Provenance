@@ -25,6 +25,7 @@ from app.models.provenance import (
     DecryptionReceipt,
     DocumentAccessRequest,
     DocumentExpiryExtension,
+    DocumentLineWatermark,
     DocumentWatermark,
     DownloadActivityEvent,
     LeakInvestigation,
@@ -55,9 +56,9 @@ ATTRIBUTION_DISCLAIMER = (
 )
 
 KNOWN_LIMITATIONS = [
-    "Spread-spectrum and QIM image watermarks survive moderate JPEG recompression, resizing, 90/180/270 and moderate tilt rotation, cropping when sufficient document area remains, brightness/contrast shifts, screenshots, and perspective camera captures, but extreme blur, tiny (<40%) crops, or heavy physical print degradation may yield WATERMARK_NOT_DETECTED.",
-    "TXT zero-width Unicode watermarks survive copy/paste and Unicode normalization (NFC/NFD/NFKC/NFKD), but are removed if plain text is stripped to strict 7-bit ASCII or photographed from screen without structural PDF/image layers.",
-    "Supported forensic formats are PNG, JPG/JPEG, PDF, DOCX, and TXT; other formats return UNSUPPORTED_FORMAT without fabricating matches.",
+    "Spread-spectrum and QIM image watermarks survive moderate JPEG recompression, resizing, 90/180/270 and moderate tilt rotation, cropping including sufficiently clear single-line crops/screenshots, brightness/contrast shifts, screenshots, and perspective camera captures; extreme blur, severe compression, or heavily degraded tiny excerpts may yield INSUFFICIENT_EVIDENCE or WATERMARK_NOT_DETECTED.",
+    "Editable format line-level watermarks (TXT, DOCX, XLSX, PPTX, PDF) bind each line independently with server-side 128-bit HMAC tags and normalized content hashes; editing, reordering, deleting, or splicing lines across recipients is flagged as TAMPERING_DETECTED.",
+    "Supported forensic formats are PNG, JPG/JPEG, PDF, DOCX, TXT, XLSX, and PPTX; legacy binary Office formats (.doc, .xls, .ppt) and other formats return UNSUPPORTED_FORMAT without fabricating matches.",
     "SHA-256 or visual similarity alone NEVER attributes a leak to a recipient without authenticated watermark verification.",
 ]
 
@@ -463,9 +464,167 @@ async def run_leak_investigation(
             extraction.mac_bits,
         )
 
+        pgw4_line_signals = [s for s in (extraction.line_signals or []) if s.is_line_token]
         if not extraction.supported:
             outcome = "UNSUPPORTED_FORMAT"
             evidence["token_auth_status"] = "UNSUPPORTED_FORMAT"
+        elif pgw4_line_signals and (not extraction.token_found or extraction.hmac_valid):
+            # PGW4 line-level extraction and tamper/splice/edit/reorder verification
+            line_signals = pgw4_line_signals
+            invalid_line_indices = [s.line_index for s in line_signals if not s.hmac_valid]
+            valid_line_matches: list[tuple[Any, DocumentLineWatermark]] = []
+            unknown_line_indices: list[int] = []
+            cross_org_blocked = False
+
+            for sig in line_signals:
+                if not sig.hmac_valid or not sig.opaque_token:
+                    continue
+                dlw = db.scalar(
+                    select(DocumentLineWatermark).where(
+                        DocumentLineWatermark.line_opaque_token == sig.opaque_token
+                    )
+                )
+                if dlw is None:
+                    unknown_line_indices.append(sig.line_index)
+                    continue
+                if org_scope is not None and dlw.organization_id is not None and dlw.organization_id != org_scope:
+                    cross_org_blocked = True
+                    continue
+                valid_line_matches.append((sig, dlw))
+
+            if cross_org_blocked and not valid_line_matches:
+                outcome = "DOCUMENT_NOT_IDENTIFIED"
+                evidence["token_auth_status"] = "ORG_ISOLATION_BLOCKED"
+                evidence["reason"] = "Matched line-level watermark belongs to another organization."
+            elif invalid_line_indices and not valid_line_matches:
+                outcome = "INVALID_WATERMARK"
+                evidence["token_auth_status"] = "INVALID_HMAC"
+                evidence["missing_or_invalid_lines"] = invalid_line_indices
+                evidence["reason"] = "Line-level watermark token failed HMAC authentication."
+            elif unknown_line_indices and not valid_line_matches:
+                outcome = "INVALID_WATERMARK"
+                evidence["token_auth_status"] = "UNKNOWN_TOKEN"
+                evidence["missing_or_invalid_lines"] = unknown_line_indices
+                evidence["reason"] = "Line-level watermark token does not match any registered record."
+            elif valid_line_matches:
+                distinct_recs = {dlw.recipient_id for _, dlw in valid_line_matches}
+                distinct_docs = {dlw.document_id for _, dlw in valid_line_matches}
+                tamper_reasons: list[str] = list(extraction.tampering_reasons)
+
+                if len(distinct_recs) > 1:
+                    tamper_reasons.append("cross_recipient_line_splice")
+                if len(distinct_docs) > 1:
+                    tamper_reasons.append("cross_document_line_splice")
+                if invalid_line_indices:
+                    tamper_reasons.append("line_hmac_verification_failed")
+                if unknown_line_indices:
+                    tamper_reasons.append("unregistered_line_token")
+
+                # Check doc-level vs line-level recipient mismatch
+                doc_cand: DocumentWatermark | None = None
+                if extraction.token_found and extraction.hmac_valid and extraction.opaque_token:
+                    doc_cand = db.scalar(
+                        select(DocumentWatermark).where(
+                            DocumentWatermark.opaque_token == extraction.opaque_token
+                        )
+                    )
+                    if doc_cand is not None and doc_cand.recipient_id not in distinct_recs:
+                        tamper_reasons.append("doc_line_recipient_mismatch")
+
+                # Pick primary candidate watermark record to check line content hashes, deletions & order
+                primary_dlw = valid_line_matches[0][1]
+                primary_wm = db.scalar(
+                    select(DocumentWatermark).where(
+                        DocumentWatermark.id == primary_dlw.watermark_record_id
+                    )
+                )
+                registered_lines = db.scalars(
+                    select(DocumentLineWatermark)
+                    .where(DocumentLineWatermark.watermark_record_id == primary_dlw.watermark_record_id)
+                    .order_by(DocumentLineWatermark.line_index.asc())
+                ).all()
+                total_reg = len(registered_lines)
+
+                content_mismatch_lines: list[int] = []
+                for sig, dlw in valid_line_matches:
+                    if (
+                        sig.content_hash_observed
+                        and dlw.line_content_hash
+                        and sig.content_hash_observed != dlw.line_content_hash
+                    ):
+                        content_mismatch_lines.append(dlw.line_index)
+                if content_mismatch_lines:
+                    tamper_reasons.append("line_content_modified")
+
+                observed_indices = [dlw.line_index for _, dlw in valid_line_matches]
+                if len(observed_indices) >= 2 and observed_indices != sorted(observed_indices):
+                    tamper_reasons.append("line_order_modified")
+
+                if (
+                    extraction.token_found
+                    and ext in ("txt", "docx", "xlsx", "pptx")
+                    and total_reg >= 2
+                    and len(valid_line_matches) < total_reg
+                    and not invalid_line_indices
+                ):
+                    tamper_reasons.append("lines_deleted_or_missing")
+
+                dedup_reasons = list(dict.fromkeys(tamper_reasons))
+                auth_lines_out = [
+                    {
+                        "line_index": dlw.line_index,
+                        "page_number": dlw.page_number,
+                        "recipient_id": dlw.recipient_id,
+                        "line_watermark_id": dlw.line_watermark_id,
+                        "hmac_valid": sig.hmac_valid,
+                        "content_intact": dlw.line_index not in content_mismatch_lines,
+                    }
+                    for sig, dlw in valid_line_matches
+                ]
+                matched_line_set = {dlw.line_index for _, dlw in valid_line_matches}
+                missing_lines = sorted(
+                    {
+                        *[r.line_index for r in registered_lines if r.line_index not in matched_line_set],
+                        *invalid_line_indices,
+                        *unknown_line_indices,
+                        *content_mismatch_lines,
+                    }
+                )
+                evidence["matched_line_indices"] = [dlw.line_index for _, dlw in valid_line_matches]
+                evidence["authenticated_lines"] = auth_lines_out
+                evidence["missing_or_invalid_lines"] = missing_lines
+                evidence["total_registered_lines"] = total_reg
+                evidence["tampering_reasons"] = dedup_reasons
+                evidence["tampering_detected"] = bool(dedup_reasons)
+
+                if dedup_reasons:
+                    outcome = "TAMPERING_DETECTED"
+                    match_tier = "TAMPERING_DETECTED"
+                    confidence = 0.0
+                    matched_doc_id = primary_dlw.document_id
+                    evidence["token_auth_status"] = "TAMPERING_DETECTED"
+                    evidence["conflicting_recipient_ids"] = sorted(distinct_recs)
+                    evidence["reason"] = (
+                        "Document or line-level tampering detected (" + ", ".join(dedup_reasons) + ")."
+                    )
+                elif primary_wm is not None:
+                    wm_row = primary_wm
+                    extracted_wid = primary_wm.watermark_id
+                    outcome = "VERIFIED_RECIPIENT_MATCH"
+                    match_tier = "VERIFIED_MATCH"
+                    confidence = 1.0
+                    evidence["token_auth_status"] = "HMAC_128BIT_VERIFIED"
+                    evidence["line_auth_status"] = "PGW4_LINE_HMAC_128BIT_VERIFIED"
+                    evidence["legacy_token_compat"] = False
+                    evidence["mac_bits"] = 128
+                    evidence["matched_via"] = (
+                        "SINGLE_LINE_WATERMARK_EXTRACTION"
+                        if len(valid_line_matches) == 1 and total_reg > 1
+                        else "LINE_LEVEL_WATERMARK_EXTRACTION"
+                    )
+                else:
+                    outcome = "INVALID_WATERMARK"
+                    evidence["token_auth_status"] = "UNKNOWN_TOKEN"
         elif extraction.token_found and not extraction.hmac_valid:
             outcome = "INVALID_WATERMARK"
             evidence["token_auth_status"] = "INVALID_HMAC"
@@ -529,7 +688,7 @@ async def run_leak_investigation(
                         evidence["mac_bits"] = extraction.mac_bits or (32 if is_legacy_32 else 128)
                         evidence["matched_via"] = "BLIND_WATERMARK_EXTRACTION"
         elif ext in ("png", "jpg", "jpeg"):
-            # Photographic / transformed image pipeline across ALL org documents & ALL recipient watermarks
+            # Photographic / transformed / single-line image pipeline across ALL org docs & line records
             doc_stmt = select(Document).where(Document.is_encrypted.is_(True))
             if org_scope is not None:
                 doc_stmt = doc_stmt.where(Document.organization_id == org_scope)
@@ -537,6 +696,7 @@ async def run_leak_investigation(
 
             document_originals: list[tuple[str, bytes]] = []
             candidate_watermarks_by_doc: dict[str, list[dict[str, Any]]] = {}
+            candidate_lines_by_doc: dict[str, list[dict[str, Any]]] = {}
             for d in org_docs:
                 wms = db.scalars(
                     select(DocumentWatermark).where(
@@ -557,6 +717,32 @@ async def run_leak_investigation(
                 ]
                 if not wm_list:
                     continue
+                line_rows = db.scalars(
+                    select(DocumentLineWatermark).where(
+                        DocumentLineWatermark.document_id == d.id
+                    )
+                ).all()
+                if line_rows:
+                    wm_hex_by_rec_id = {w.id: w.watermark_id for w in wms}
+                    line_dicts: list[dict[str, Any]] = []
+                    for lr in line_rows:
+                        try:
+                            bbox_d = json.loads(lr.band_bbox_json) if lr.band_bbox_json else {}
+                        except Exception:
+                            bbox_d = {}
+                        line_dicts.append(
+                            {
+                                "watermark_record_id": wm_hex_by_rec_id.get(lr.watermark_record_id, lr.watermark_record_id),
+                                "document_id": lr.document_id,
+                                "recipient_id": lr.recipient_id,
+                                "line_index": lr.line_index,
+                                "line_watermark_id": lr.line_watermark_id,
+                                "line_opaque_token": lr.line_opaque_token,
+                                "band_bbox": bbox_d,
+                            }
+                        )
+                    candidate_lines_by_doc[d.id] = line_dicts
+
                 d_ext = (d.file_extension or "").lower().lstrip(".")
                 fref_name: str | None = None
                 for w in wms:
@@ -584,37 +770,58 @@ async def run_leak_investigation(
                 if d_ext in ("png", "jpg", "jpeg"):
                     document_originals.append((d.id, orig_raw))
                     candidate_watermarks_by_doc[d.id] = wm_list
-                elif d_ext in ("docx", "pdf"):
+                elif d_ext in ("docx", "pdf", "xlsx", "pptx"):
                     for emb_img in extract_embedded_images_from_document(orig_raw, file_extension=d_ext):
                         document_originals.append((d.id, emb_img))
                         candidate_watermarks_by_doc[d.id] = wm_list
 
             logger.info(
-                "Photographic/screenshot search: inv=%s org_docs=%d ref_candidates=%d",
+                "Photographic/screenshot search: inv=%s org_docs=%d ref_candidates=%d line_docs=%d",
                 inv_code,
                 len(org_docs),
                 len(document_originals),
+                len(candidate_lines_by_doc),
             )
             analysis = evaluate_suspected_image_against_candidates(
                 raw_bytes,
                 document_originals=document_originals,
                 candidate_watermarks_by_doc=candidate_watermarks_by_doc,
+                candidate_lines_by_doc=candidate_lines_by_doc,
             )
             evidence["document_similarity"] = round(analysis.document_similarity, 4)
             evidence["transformations_detected"] = analysis.transformations_detected
             evidence["control_max_z"] = round(analysis.control_max_z, 3)
+            line_details = analysis.line_match_details or {}
+            if line_details:
+                evidence["line_match_details"] = line_details
+                evidence["matched_line_indices"] = line_details.get("matched_line_indices", [])
+                evidence["authenticated_lines"] = line_details.get("authenticated_lines", [])
+                evidence["missing_or_invalid_lines"] = line_details.get("missing_or_invalid_lines", [])
+                evidence["total_registered_lines"] = line_details.get("total_registered_lines")
+                evidence["tampering_detected"] = bool(line_details.get("tampering_detected", False))
+                evidence["tampering_reasons"] = line_details.get("tampering_reasons", [])
             logger.info(
-                "Photographic/screenshot alignment: inv=%s matched=%s sim=%.4f ctrl_z=%.3f best_rho=%.4f best_z=%.3f xforms=%s",
+                "Photographic/screenshot alignment: inv=%s matched=%s sim=%.4f ctrl_z=%.3f best_rho=%.4f best_z=%.3f mode=%s xforms=%s",
                 inv_code,
                 analysis.document_matched,
                 analysis.document_similarity,
                 analysis.control_max_z,
                 analysis.best_score.correlation if analysis.best_score else 0.0,
                 analysis.best_score.z_score if analysis.best_score else 0.0,
+                line_details.get("mode", "full"),
                 analysis.transformations_detected,
             )
 
-            if not analysis.document_matched or analysis.matched_document_id is None:
+            if line_details.get("tampering_detected") and analysis.matched_document_id is not None:
+                matched_doc_id = analysis.matched_document_id
+                outcome = "TAMPERING_DETECTED"
+                match_tier = "TAMPERING_DETECTED"
+                evidence["token_auth_status"] = "CROSS_RECIPIENT_LINE_SPLICE"
+                evidence["reason"] = (
+                    "Lines inside the submitted image authenticated cleanly to different recipients "
+                    "(cross-recipient splice tampering detected)."
+                )
+            elif not analysis.document_matched or analysis.matched_document_id is None:
                 outcome = "DOCUMENT_NOT_IDENTIFIED"
                 evidence["token_auth_status"] = "NOT_DETECTED"
                 evidence["reason"] = "Uploaded image could not be confidently matched to a registered original document."
@@ -632,26 +839,59 @@ async def run_leak_investigation(
                     for sc in analysis.all_scores
                 ]
 
-                strong_signal = (
-                    best is not None
-                    and best.correlation >= _MIN_SS_RHO
-                    and best.z_score >= _MIN_SS_Z
-                    and best.z_score > analysis.control_max_z + 1.8
-                )
-                if not strong_signal or best is None:
-                    outcome = "WATERMARK_NOT_DETECTED"
-                    evidence["token_auth_status"] = "NOT_DETECTED"
-                    evidence["reason"] = (
-                        "Original document appearance matched, but no recipient-specific watermark signal "
-                        "passed statistical authentication. Perceptual similarity alone never attributes a leak."
+                is_single_line_mode = line_details.get("mode") == "single_line_image"
+                if is_single_line_mode:
+                    strong_signal = (
+                        not line_details.get("insufficient_evidence")
+                        and best is not None
+                        and best.correlation >= 0.30
+                        and best.z_score >= 2.95
+                        and best.z_score > analysis.control_max_z + 1.25
                     )
+                else:
+                    matched_line_cnt = len(line_details.get("matched_line_indices") or [])
+                    strong_signal = best is not None and (
+                        (
+                            best.correlation >= _MIN_SS_RHO
+                            and best.z_score >= _MIN_SS_Z
+                            and best.z_score > analysis.control_max_z + 1.8
+                        )
+                        or (
+                            matched_line_cnt >= 2
+                            and best.correlation >= 0.25
+                            and best.z_score >= 3.2
+                            and best.z_score > analysis.control_max_z + 1.4
+                        )
+                    )
+
+                if not strong_signal or best is None:
+                    has_borderline_partial = (
+                        "insufficient_crop_area" in analysis.transformations_detected
+                        or (is_single_line_mode and best is not None and best.z_score >= 2.1)
+                        or (not is_single_line_mode and best is not None and best.z_score >= 2.6)
+                    )
+                    if has_borderline_partial:
+                        outcome = "INSUFFICIENT_EVIDENCE"
+                        evidence["token_auth_status"] = "INSUFFICIENT_EVIDENCE"
+                        evidence["reason"] = (
+                            "Document region matched visually, but surviving line/pixel evidence is below the "
+                            "statistical authentication threshold to attribute a recipient safely."
+                        )
+                    else:
+                        outcome = "WATERMARK_NOT_DETECTED"
+                        evidence["token_auth_status"] = "NOT_DETECTED"
+                        evidence["reason"] = (
+                            "Original document appearance matched, but no recipient-specific watermark signal "
+                            "passed statistical authentication. Perceptual similarity alone never attributes a leak."
+                        )
                 else:
                     margin = (
                         best.correlation - max(runner.correlation, 0.0)
                         if runner is not None
                         else best.correlation
                     )
-                    if runner is not None and runner.correlation >= _MIN_SS_RHO and margin < _MIN_RUNNER_UP_MARGIN:
+                    min_req_rho = 0.30 if is_single_line_mode else _MIN_SS_RHO
+                    if runner is not None and runner.correlation >= min_req_rho and margin < _MIN_RUNNER_UP_MARGIN:
                         outcome = "AMBIGUOUS_MATCH"
                         evidence["token_auth_status"] = "AMBIGUOUS"
                         evidence["ambiguous_candidates"] = [
@@ -673,8 +913,16 @@ async def run_leak_investigation(
                             outcome = "VERIFIED_RECIPIENT_MATCH"
                             match_tier = "VERIFIED_MATCH"
                             confidence = round(min(0.99, max(0.75, best.correlation)), 4)
-                            evidence["token_auth_status"] = "SPREAD_SPECTRUM_HMAC_AUTHENTICATED"
-                            evidence["matched_via"] = "PHOTOGRAPHIC_SPREAD_SPECTRUM_ATTRIBUTION"
+                            evidence["token_auth_status"] = (
+                                "SINGLE_LINE_SPREAD_SPECTRUM_AUTHENTICATED"
+                                if is_single_line_mode
+                                else "SPREAD_SPECTRUM_HMAC_AUTHENTICATED"
+                            )
+                            evidence["matched_via"] = (
+                                "SINGLE_LINE_IMAGE_ATTRIBUTION"
+                                if is_single_line_mode
+                                else "PHOTOGRAPHIC_SPREAD_SPECTRUM_ATTRIBUTION"
+                            )
                         else:
                             outcome = "WATERMARK_NOT_DETECTED"
                             evidence["token_auth_status"] = "NOT_DETECTED"
@@ -868,6 +1116,10 @@ def export_investigation_report_pdf(
         Paragraph(f"<b>Organization:</b> {escape(str(rec_det.get('organization_name', 'Unavailable')))}", styles["Normal"]),
         Paragraph(f"<b>Distribution ID & Assigned At (IST):</b> {escape(str(doc_dist.get('distribution_id', 'Unavailable')))} ({escape(str(doc_dist.get('assigned_at_ist', 'Unavailable')))})", styles["Normal"]),
         Paragraph(f"<b>Watermark Version & Token Ref:</b> v{escape(str(ev.get('watermark_version', 'N/A')))} / {escape(inv.extracted_watermark_id or 'None')}", styles["Normal"]),
+        Paragraph(
+            f"<b>Line-Level Verification:</b> matched={escape(str(ev.get('matched_line_indices', [])))} | missing/invalid={escape(str(ev.get('missing_or_invalid_lines', [])))} | tamper_detected={escape(str(bool(ev.get('tampering_detected', False))))}",
+            styles["Normal"],
+        ),
         Paragraph(f"<b>Decryption Events / Downloads Recorded:</b> {len(dec_dl.get('decryption_events', []))} decryptions, {len(dec_dl.get('downloads', []))} downloads", styles["Normal"]),
         Spacer(1, 10),
         Paragraph(f"<b>Attribution Notice:</b> {escape(inv.attribution_note)}", styles["Italic"]),

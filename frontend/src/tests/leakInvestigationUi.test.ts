@@ -6,7 +6,11 @@ import superAdminSource from "../features/admin/SuperAdminDashboardPage.tsx?raw"
 describe("Photographic Leak Verification & Multi-Recipient Attribution UI", () => {
   it("supports image, photo, PDF, DOCX, and TXT uploads and displays full attribution history", () => {
     expect(leakInvSource).toContain(".png,.jpg,.jpeg,.pdf,.docx,.txt");
+    expect(leakInvSource).toContain(".xlsx,.pptx");
     expect(leakInvSource).toContain("VERIFIED_RECIPIENT_MATCH");
+    expect(leakInvSource).toContain("TAMPERING_DETECTED");
+    expect(leakInvSource).toContain("INSUFFICIENT_EVIDENCE");
+    expect(leakInvSource).toContain("Line-Level Watermark Verification");
     expect(leakInvSource).toContain("Detected Transformations");
     expect(leakInvSource).toContain("Verified Attribution &amp; Recorded Recipient History");
     expect(leakInvSource).toContain("Recipient Details");
